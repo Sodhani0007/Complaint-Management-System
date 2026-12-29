@@ -58,9 +58,17 @@ description on a Critical complaint). If everything looks reasonable, return an 
 Never invent information not present. Respond with valid JSON only: {"warnings": [string, ...]}"""
 
 
+def _is_missing(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ""
+    return False
+
+
 def check_completeness(complaint_data: dict) -> dict:
     missing = [
-        FIELD_LABELS[f] for f in REQUIRED_FOR_COMPLETENESS if not complaint_data.get(f)
+        FIELD_LABELS[f] for f in REQUIRED_FOR_COMPLETENESS if _is_missing(complaint_data.get(f))
     ]
     is_complete = len(missing) == 0
 

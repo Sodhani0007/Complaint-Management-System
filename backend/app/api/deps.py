@@ -25,5 +25,7 @@ def get_complaint_service(
     return ComplaintService(repository)
 
 
-def get_extraction_service() -> ExtractionService:
-    return ExtractionService(max_upload_size_mb=settings.MAX_UPLOAD_SIZE_MB)
+def get_extraction_service(
+    repository: ComplaintRepository = Depends(get_complaint_repository),
+) -> ExtractionService:
+    return ExtractionService(max_upload_size_mb=settings.MAX_UPLOAD_SIZE_MB, repository=repository)
