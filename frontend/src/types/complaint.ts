@@ -31,6 +31,7 @@ export interface ExtractionResponse {
   fields: ExtractedFields;
   confidence_score: number;
   model_used: string;
+  prompt_version?: string | null;
   missing_required_fields: string[];
   requires_manual_review: boolean;
   review_reasons: string[];
@@ -38,6 +39,7 @@ export interface ExtractionResponse {
 
 export interface ComplaintCreatePayload {
   product_name: string;
+  product_strength_grade?: string | null;
   batch_lot_number: string;
   description: string;
   complaint_source?: string | null;
@@ -49,15 +51,17 @@ export interface ComplaintCreatePayload {
   quantity_affected?: number | null;
   severity?: Severity | null;
   priority?: Priority | null;
-  ai_extraction_snapshot?: Record<string, unknown> | null;
-  ai_model_used?: string | null;
-  ai_confidence?: number | null;
+  extraction_id?: string | null;
 }
 
 export interface ComplaintRead extends ComplaintCreatePayload {
   id: number;
   batch_id: number | null;
   product_id: number | null;
+  ai_confidence?: number | null;
+  provenance_source?: string | null;
+  ai_model_used?: string | null;
+  prompt_version?: string | null;
   status: ComplaintStatus;
   created_at: string;
   updated_at: string;

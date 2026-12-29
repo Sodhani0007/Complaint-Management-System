@@ -90,16 +90,33 @@ def test_zero_ai_quota_prevents_provider_calls(client, monkeypatch):
 
 
 def test_audit_failure_rolls_back_complaint(client):
+    from app.models.ai_extraction import AIExtraction
+
+    with patch("app.services.extraction_service.run_extraction_pipeline", return_value={
+        "fields": {"product_name": "Atomic test", "batch_lot_number": "ATOMIC", "description": "synthetic"},
+        "extraction_confidence": 0.85,
+        "requires_manual_review": False,
+        "review_reasons": [],
+        "missing_required_fields": [],
+    }):
+        extracted = client.post("/api/v1/complaints/extract", data={"text": "original synthetic"})
+    assert extracted.status_code == 200
+    extraction_id = extracted.json()["extraction_id"]
+
     with SessionLocal() as db:
         before = db.scalar(select(func.count()).select_from(Complaint))
-    with patch("app.repositories.complaint_repository.ComplaintRepository.save_extraction_record",
+    with patch("app.repositories.complaint_repository.ComplaintRepository.attach_extraction_draft",
                side_effect=RuntimeError("simulated audit storage failure")):
         with pytest.raises(RuntimeError):
             client.post("/api/v1/complaints", json={
                 "product_name": "Atomic test", "batch_lot_number": "ATOMIC", "description": "synthetic",
-                "ai_extraction_snapshot": {"description": "original synthetic"}})
+                "extraction_id": extraction_id})
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(Complaint)) == before
+        draft = db.scalar(select(AIExtraction).where(AIExtraction.extraction_id == extraction_id))
+        assert draft is not None
+        assert draft.complaint_id is None
+        assert draft.consumed_at is None
 
 
 def test_text_is_in_body_and_query_text_is_not_accepted(client):

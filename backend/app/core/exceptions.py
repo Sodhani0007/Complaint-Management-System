@@ -24,3 +24,23 @@ class ComplaintNotFoundError(Exception):
 
 class InvalidBatchReferenceError(Exception):
     pass
+
+
+class ExtractionNotFoundError(Exception):
+    pass
+
+
+class ExtractionAccessDeniedError(Exception):
+    pass
+
+
+class ExtractionExpiredError(Exception):
+    pass
+
+
+class ExtractionAlreadyUsedError(Exception):
+    pass
+
+
+class IdempotencyConflictError(Exception):
+    pass

@@ -38,6 +38,18 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def current_session_token_hash(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> str:
+    if credentials is None:
+        raise HTTPException(
+            401,
+            "Session expired or invalid. Please sign in.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token_digest(credentials.credentials)
+
+
 def issue_session(db: Session, user: User) -> dict:
     token = secrets.token_urlsafe(32)
     expires = utcnow() + timedelta(minutes=settings.SESSION_TTL_MINUTES)

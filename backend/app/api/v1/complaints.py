@@ -7,18 +7,24 @@ No business logic and no direct DB/repository access should ever land here
 import logging
 import os
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_complaint_service, get_extraction_service
 from app.core.exceptions import (
     ComplaintNotFoundError,
+    ExtractionAccessDeniedError,
+    ExtractionAlreadyUsedError,
+    ExtractionExpiredError,
+    ExtractionNotFoundError,
     FileTooLargeError,
+    IdempotencyConflictError,
     InvalidBatchReferenceError,
     NoInputProvidedError,
     UnsupportedFileTypeError,
 )
-from app.core.security import allow_ai, allow_write, current_user
+from app.core.security import allow_ai, allow_write, current_session_token_hash, current_user
+from app.models.auth import User
 from app.schemas.bonus_features import (
     CompletenessCheckResult,
     DuplicateCheckResult,
@@ -39,6 +45,8 @@ router = APIRouter(prefix="/complaints", tags=["complaints"], dependencies=[Depe
 async def extract_complaint(
     file: UploadFile | None = File(default=None),
     text: str | None = Form(default=None, max_length=20000),
+    user: User = Depends(current_user),
+    session_token_hash: str = Depends(current_session_token_hash),
     extraction_service: ExtractionService = Depends(get_extraction_service),
 ):
     if file is None and not text:
@@ -78,9 +86,20 @@ async def extract_complaint(
                     raise FileTooLargeError(f"File exceeds {max_bytes // (1024 * 1024)}MB limit")
                 chunks.append(chunk)
             file_bytes = b"".join(chunks)
-            return await run_in_threadpool(extraction_service.extract_from_file, file_bytes, ext)
+            return await run_in_threadpool(
+                extraction_service.extract_from_file,
+                file_bytes,
+                ext,
+                actor_user_id=user.id,
+                session_token_hash=session_token_hash,
+            )
 
-        return await run_in_threadpool(extraction_service.extract_from_text, text)
+        return await run_in_threadpool(
+            extraction_service.extract_from_text,
+            text,
+            actor_user_id=user.id,
+            session_token_hash=session_token_hash,
+        )
 
     except UnsupportedFileTypeError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -98,12 +117,35 @@ async def extract_complaint(
 @router.post("", response_model=ComplaintRead, status_code=201, dependencies=[Depends(allow_write)])
 def create_complaint(
     payload: ComplaintCreate,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
+    user: User = Depends(current_user),
+    session_token_hash: str = Depends(current_session_token_hash),
     service: ComplaintService = Depends(get_complaint_service),
 ):
     try:
-        return service.create_complaint(payload)
+        complaint, replayed = service.create_complaint(
+            payload,
+            actor_user_id=user.id,
+            session_token_hash=session_token_hash,
+            idempotency_key=idempotency_key,
+        )
     except InvalidBatchReferenceError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    except IdempotencyConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ExtractionNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ExtractionAccessDeniedError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ExtractionExpiredError as e:
+        raise HTTPException(status_code=410, detail=str(e)) from e
+    except ExtractionAlreadyUsedError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    if replayed:
+        response.status_code = 200
+        response.headers["Idempotency-Replayed"] = "true"
+    return complaint
 
 
 @router.get("/{complaint_id}", response_model=ComplaintRead)

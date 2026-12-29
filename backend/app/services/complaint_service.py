@@ -11,12 +11,24 @@ here rather than in extraction_service.py (which is stateless/pre-save).
 """
 
 import difflib
+import hashlib
+import json
 import logging
+
+from sqlalchemy.exc import IntegrityError
 
 from app.ai.nodes.completeness import check_completeness
 from app.ai.nodes.risk_classify import classify_risk, contains_safety_keyword
 from app.ai.nodes.summarize import generate_summary
-from app.core.exceptions import ComplaintNotFoundError
+from app.core.exceptions import (
+    ComplaintNotFoundError,
+    ExtractionAccessDeniedError,
+    ExtractionAlreadyUsedError,
+    ExtractionExpiredError,
+    ExtractionNotFoundError,
+    IdempotencyConflictError,
+)
+from app.core.security import utcnow
 from app.models.complaint import Complaint, Priority, Severity
 from app.repositories.complaint_repository import ComplaintRepository
 from app.schemas.bonus_features import (
@@ -64,76 +76,169 @@ def _complaint_to_dict(complaint: Complaint) -> dict:
     }
 
 
+def _complaint_to_read(complaint: Complaint) -> ComplaintRead:
+    extraction = None
+    if complaint.extractions:
+        extraction = max(complaint.extractions, key=lambda e: e.id or 0)
+    return ComplaintRead(
+        id=complaint.id,
+        batch_id=complaint.batch_id,
+        product_id=complaint.product_id,
+        product_strength_grade=complaint.product.strength_grade if complaint.product else None,
+        complaint_source=complaint.complaint_source,
+        customer_name=complaint.customer_name,
+        complaint_type=complaint.complaint_type,
+        complaint_date=complaint.complaint_date,
+        description=complaint.description,
+        quantity_affected=float(complaint.quantity_affected) if complaint.quantity_affected is not None else None,
+        severity=complaint.severity,
+        priority=complaint.priority,
+        ai_confidence=complaint.ai_confidence,
+        extraction_id=extraction.extraction_id if extraction else None,
+        provenance_source=extraction.provenance_source if extraction else None,
+        ai_model_used=extraction.model_used if extraction else None,
+        prompt_version=extraction.prompt_version if extraction else None,
+        status=complaint.status,
+        created_at=complaint.created_at,
+        updated_at=complaint.updated_at,
+    )
+
+
+def _compute_request_fingerprint(payload: ComplaintCreate) -> str:
+    canonical = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 class ComplaintService:
     def __init__(self, repository: ComplaintRepository):
         self.repository = repository
 
-    def create_complaint(self, payload: ComplaintCreate) -> ComplaintRead:
-        product = self.repository.get_or_create_product(
-            name=payload.product_name, strength_grade=None
-        )
-        batch = self.repository.get_or_create_batch(
-            product_id=product.id,
-            lot_number=payload.batch_lot_number,
-            manufacture_date=payload.manufacturing_date,
-            expiry_date=payload.expiry_date,
-        )
+    def create_complaint(
+        self,
+        payload: ComplaintCreate,
+        *,
+        actor_user_id: int | None = None,
+        session_token_hash: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[ComplaintRead, bool]:
+        normalized_key = idempotency_key.strip() if idempotency_key else None
+        if idempotency_key is not None and not normalized_key:
+            normalized_key = None
 
-        prior_complaint_count = self.repository.count_prior_complaints_for_batch(batch.id)
-        # Deterministic safety enforcement at the persistence boundary: callers
-        # cannot silently downgrade a safety-relevant complaint below
-        # Critical/High. Full server-owned original source provenance (checking
-        # immutable raw_source_text alongside description) is scheduled for Phase 2.
-        safety_rule_applied = contains_safety_keyword(payload.description)
-        if safety_rule_applied:
-            final_severity = Severity.CRITICAL
-            final_priority = Priority.HIGH
-        else:
-            final_severity = payload.severity
-            final_priority = self._apply_priority_escalation(payload.priority, prior_complaint_count)
+        scope = session_token_hash or (f"user:{actor_user_id}" if actor_user_id is not None else "anonymous")
+        fingerprint = _compute_request_fingerprint(payload) if normalized_key else None
 
-        complaint = Complaint(
-            batch_id=batch.id,
-            product_id=product.id,
-            complaint_source=payload.complaint_source,
-            customer_name=payload.customer_name,
-            complaint_type=payload.complaint_type,
-            complaint_date=payload.complaint_date,
-            description=payload.description,
-            quantity_affected=payload.quantity_affected,
-            severity=final_severity,
-            priority=final_priority,
-            ai_confidence=payload.ai_confidence,
-            raw_source_text=None,
-        )
-        saved = self.repository.create_complaint(complaint)
+        if normalized_key:
+            existing = self.repository.get_by_idempotency_key(scope, normalized_key)
+            if existing is not None:
+                if existing.request_fingerprint != fingerprint:
+                    raise IdempotencyConflictError(
+                        "Idempotency-Key was already used with a different complaint payload"
+                    )
+                return _complaint_to_read(existing), True
 
-        # Audit trail write happens here, at save-time, since extraction
-        # itself never touched the DB (see extraction_service.py docstring).
-        if payload.ai_extraction_snapshot:
-            self.repository.save_extraction_record(
-                complaint_id=saved.id,
-                extracted_json=payload.ai_extraction_snapshot,
-                model_used=payload.ai_model_used or "unknown",
-                confidence_score=payload.ai_confidence or 0.0,
+        try:
+            draft = None
+            now = utcnow()
+            if payload.extraction_id is not None:
+                draft = self.repository.get_extraction_draft(payload.extraction_id, for_update=True)
+                if draft is None:
+                    raise ExtractionNotFoundError(f"Extraction draft '{payload.extraction_id}' not found")
+                if (
+                    draft.provenance_source != "server_extraction"
+                    or draft.actor_user_id != actor_user_id
+                    or draft.session_token_hash != session_token_hash
+                ):
+                    raise ExtractionAccessDeniedError("Extraction draft does not belong to the current session")
+                if draft.expires_at is None or draft.expires_at <= now:
+                    raise ExtractionExpiredError("Extraction draft has expired; please re-run extraction")
+                if draft.complaint_id is not None or draft.consumed_at is not None:
+                    raise ExtractionAlreadyUsedError("Extraction draft has already been attached to a complaint")
+
+            product = self.repository.get_or_create_product(
+                name=payload.product_name,
+                strength_grade=payload.product_strength_grade,
+            )
+            batch = self.repository.get_or_create_batch(
+                product_id=product.id,
+                lot_number=payload.batch_lot_number,
+                manufacture_date=payload.manufacturing_date,
+                expiry_date=payload.expiry_date,
             )
 
-        self.repository.commit()
+            # Lock the batch row on PostgreSQL so concurrent submissions for
+            # the same batch cannot bypass repeat-batch priority escalation.
+            self.repository.lock_batch(batch.id)
+            prior_complaint_count = self.repository.count_prior_complaints_for_batch(batch.id)
+
+            # Enforce deterministic safety rules against BOTH the trusted
+            # server-stored original source text (when present) and the final
+            # reviewer-confirmed description.
+            original_source = draft.source_text if draft is not None else None
+            description_hit = contains_safety_keyword(payload.description)
+            source_hit = contains_safety_keyword(original_source)
+            safety_rule_applied = description_hit or source_hit
+            if safety_rule_applied:
+                final_severity = Severity.CRITICAL
+                final_priority = Priority.HIGH
+            else:
+                final_severity = payload.severity
+                final_priority = self._apply_priority_escalation(payload.priority, prior_complaint_count)
+
+            complaint = Complaint(
+                batch_id=batch.id,
+                product_id=product.id,
+                complaint_source=payload.complaint_source,
+                customer_name=payload.customer_name,
+                complaint_type=payload.complaint_type,
+                complaint_date=payload.complaint_date,
+                description=payload.description,
+                quantity_affected=payload.quantity_affected,
+                severity=final_severity,
+                priority=final_priority,
+                ai_confidence=draft.confidence_score if draft is not None else None,
+                raw_source_text=original_source,
+                idempotency_scope=scope if normalized_key else None,
+                idempotency_key=normalized_key,
+                request_fingerprint=fingerprint,
+            )
+            saved = self.repository.create_complaint(complaint)
+
+            if draft is not None:
+                self.repository.attach_extraction_draft(draft, saved.id, now)
+
+            self.repository.commit()
+        except IntegrityError as exc:
+            self.repository.rollback()
+            if normalized_key:
+                existing = self.repository.get_by_idempotency_key(scope, normalized_key)
+                if existing is not None:
+                    if existing.request_fingerprint != fingerprint:
+                        raise IdempotencyConflictError(
+                            "Idempotency-Key was already used with a different complaint payload"
+                        ) from exc
+                    return _complaint_to_read(existing), True
+            raise
+        except Exception:
+            self.repository.rollback()
+            raise
 
         logger.info(
             f"Complaint {saved.id} saved | batch={batch.lot_number} "
             f"| prior_complaints_on_batch={prior_complaint_count} "
             f"| safety_rule_applied={safety_rule_applied} "
+            f"| description_hit={description_hit} | source_hit={source_hit} "
             f"| severity: {payload.severity} -> {final_severity} "
-            f"| priority: {payload.priority} -> {final_priority}"
+            f"| priority: {payload.priority} -> {final_priority} "
+            f"| provenance={'server_extraction' if draft is not None else 'manual'}"
         )
-        return ComplaintRead.model_validate(saved)
+        return _complaint_to_read(saved), False
 
     def get_complaint(self, complaint_id: int) -> ComplaintRead:
         complaint = self.repository.get_complaint(complaint_id)
         if not complaint:
             raise ComplaintNotFoundError(f"Complaint {complaint_id} not found")
-        return ComplaintRead.model_validate(complaint)
+        return _complaint_to_read(complaint)
 
     def list_complaints(self, params: ComplaintListParams) -> list[ComplaintRead]:
         complaints = self.repository.list_complaints(
@@ -143,17 +248,16 @@ class ComplaintService:
             status=params.status,
             product_id=params.product_id,
         )
-        return [ComplaintRead.model_validate(c) for c in complaints]
+        return [_complaint_to_read(c) for c in complaints]
 
     @staticmethod
     def _apply_priority_escalation(priority: Priority | None, prior_complaint_count: int) -> Priority | None:
         """A repeat-batch issue is more urgent regardless of individual
-        severity — this is the deterministic rule from the architecture doc,
-        applied here (not inside the LLM prompt) so it's guaranteed to fire
-        every time, not just when the model happens to weigh it correctly."""
-        if priority is None:
-            return None
+        severity. If priority is omitted on a repeat-batch complaint, escalate
+        explicitly to Medium rather than silently leaving it unset."""
         if prior_complaint_count > 0:
+            if priority is None:
+                return Priority.MEDIUM
             return _PRIORITY_ESCALATION[priority]
         return priority
 
@@ -239,7 +343,10 @@ class ComplaintService:
         description = complaint.description or ""
         raw_source_text = complaint.raw_source_text or ""
         prior_count = (
-            self.repository.count_prior_complaints_for_batch(complaint.batch_id)
+            self.repository.count_prior_complaints_for_batch(
+                complaint.batch_id,
+                exclude_complaint_id=complaint.id,
+            )
             if complaint.batch_id
             else 0
         )
@@ -249,7 +356,7 @@ class ComplaintService:
             "extracted_fields": {
                 "description": description,
                 "product_name": complaint.product.name if complaint.product else None,
-                "product_strength_grade": None,
+                "product_strength_grade": complaint.product.strength_grade if complaint.product else None,
             },
             "batch_has_prior_complaints": prior_count > 0,
         }

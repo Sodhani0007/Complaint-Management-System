@@ -2,7 +2,7 @@ import enum
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import Date, DateTime, Enum, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -35,6 +35,14 @@ class Complaint(Base):
     """
 
     __tablename__ = "complaints"
+    __table_args__ = (
+        UniqueConstraint("idempotency_scope", "idempotency_key", name="uq_complaint_idempotency"),
+        Index("ix_complaints_batch_id", "batch_id"),
+        Index("ix_complaints_product_created_at", "product_id", "created_at"),
+        Index("ix_complaints_status", "status"),
+        Index("ix_complaints_severity", "severity"),
+        Index("ix_complaints_created_at", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     batch_id: Mapped[int | None] = mapped_column(ForeignKey("batches.id"))
@@ -55,6 +63,10 @@ class Complaint(Base):
         Enum(ComplaintStatus, native_enum=False), default=ComplaintStatus.PENDING_TRIAGE
     )
     raw_source_text: Mapped[str | None] = mapped_column(Text)
+
+    idempotency_scope: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())

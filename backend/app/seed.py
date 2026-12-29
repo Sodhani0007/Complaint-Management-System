@@ -9,7 +9,7 @@ from app.models import ai_extraction, complaint_document  # noqa: F401
 from app.models.auth import User
 from app.models.batch import Batch
 from app.models.complaint import Complaint, Priority, Severity
-from app.models.product import Product
+from app.models.product import Product, normalize_identity_part
 
 
 def seed() -> None:
@@ -33,9 +33,20 @@ def seed() -> None:
             return
         if db.scalar(select(User).where(User.email == "demo@example.invalid")) is None:
             db.add(User(email="demo@example.invalid", role="demo", password_hash=None))
-        product = db.scalar(select(Product).where(Product.name == "Demo Vitamin Tablets (synthetic)"))
+        demo_product_name = "Demo Vitamin Tablets (synthetic)"
+        norm_name = normalize_identity_part(demo_product_name)
+        product = db.scalar(
+            select(Product).where(
+                Product.normalized_name == norm_name,
+                Product.normalized_strength == "",
+            )
+        )
         if product is None:
-            product = Product(name="Demo Vitamin Tablets (synthetic)")
+            product = Product(
+                name=demo_product_name,
+                normalized_name=norm_name,
+                normalized_strength="",
+            )
             db.add(product)
             db.flush()
         batch = db.scalar(select(Batch).where(Batch.product_id == product.id, Batch.lot_number == "DEMO-001"))

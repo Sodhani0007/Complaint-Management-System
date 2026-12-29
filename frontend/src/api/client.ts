@@ -59,8 +59,12 @@ export async function extractFromText(text: string): Promise<ExtractionResponse>
   return data;
 }
 
-export async function saveComplaint(payload: ComplaintCreatePayload): Promise<ComplaintRead> {
-  const { data } = await client.post<ComplaintRead>("/complaints", payload);
+export async function saveComplaint(
+  payload: ComplaintCreatePayload,
+  idempotencyKey?: string | null
+): Promise<ComplaintRead> {
+  const headers = idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
+  const { data } = await client.post<ComplaintRead>("/complaints", payload, { headers });
   return data;
 }
 

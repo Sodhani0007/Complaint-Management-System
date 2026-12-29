@@ -178,6 +178,7 @@ class ExtractionResponse(BaseModel):
     fields: ExtractedFields
     confidence_score: float = Field(ge=0.0, le=1.0)
     model_used: str
+    prompt_version: str | None = None
     missing_required_fields: list[str] = []
     requires_manual_review: bool = False
     review_reasons: list[str] = []
