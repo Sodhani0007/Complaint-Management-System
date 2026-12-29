@@ -11,7 +11,7 @@ decision itself lives in validate_extraction's conditional edge, not here.
 
 import logging
 
-from app.ai.llm_client import LLMJSONError, call_llm_for_json
+from app.ai.llm_client import LLMError, call_llm_for_json
 from app.ai.prompts.extraction_prompt import (
     EXTRACTION_SYSTEM_PROMPT,
     build_extraction_retry_prompt,
@@ -48,16 +48,17 @@ def extract_fields(state: ComplaintGraphState) -> dict:
             user_prompt=user_prompt,
             model_name=settings.GROQ_EXTRACTION_MODEL,
         )
-    except LLMJSONError as e:
-        # Total LLM failure (not a validation issue) — return an empty
-        # extraction with zero confidence rather than raising, so the graph
-        # can route to manual review gracefully instead of the whole
-        # request 500ing.
-        logger.error(f"Extraction LLM call failed entirely: {e}")
+    except LLMError as e:
+        # Provider failure, permanent error, malformed JSON, or workflow budget
+        # exhaustion — return an empty extraction with zero confidence so the
+        # graph routes to manual review gracefully (and still runs the
+        # deterministic safety keyword check on raw_input). Eval budget
+        # exhaustion (LLMBudgetExceededError) is intentionally NOT caught here.
+        logger.error("extraction_llm_fallback | category=%s", e.category)
         return {
             "extracted_fields": {},
             "extraction_confidence": 0.0,
-            "extraction_warnings": ["extraction_llm_failure"],
+            "extraction_warnings": ["extraction_llm_failure", f"error_category:{e.category}"],
         }
 
     sanitized_fields, confidence, warnings = validate_extracted_payload(result)

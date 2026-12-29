@@ -87,12 +87,13 @@ def check_completeness(complaint_data: dict) -> dict:
             )
             warnings = result.get("warnings", [])
         except Exception as e:
-            # Deliberately broad: this pass is optional/best-effort (see
-            # module docstring) — ANY failure here (LLMJSONError, a network
-            # error that somehow escapes the client wrapper, a KeyError on
-            # unexpected response shape) should degrade to "no warnings"
-            # rather than take down the whole completeness-check endpoint.
-            logger.warning(f"Completeness warning-check LLM call failed (non-fatal): {e}")
+            # Deliberately broad for optional warnings, except eval budget errors
+            # which must always propagate so evaluation runs short-circuit cleanly.
+            from app.ai.llm_client import LLMBudgetExceededError
+
+            if isinstance(e, LLMBudgetExceededError):
+                raise
+            logger.warning("completeness_warning_llm_fallback | error_type=%s", type(e).__name__)
             warnings = []
 
     suggested_action = (

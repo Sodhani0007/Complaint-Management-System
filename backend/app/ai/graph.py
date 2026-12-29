@@ -16,6 +16,7 @@ before falling through to risk classification regardless.
 
 from langgraph.graph import END, START, StateGraph
 
+from app.ai.llm_client import workflow_budget
 from app.ai.nodes.extract import extract_fields
 from app.ai.nodes.finalize import finalize
 from app.ai.nodes.risk_classify import classify_risk
@@ -66,5 +67,6 @@ def run_extraction_pipeline(raw_input: str, input_type: str, batch_has_prior_com
         "validation_errors": [],
         "batch_has_prior_complaints": batch_has_prior_complaints,
     }
-    result_state = complaint_graph.invoke(initial_state)
+    with workflow_budget():
+        result_state = complaint_graph.invoke(initial_state)
     return result_state["final_output"]

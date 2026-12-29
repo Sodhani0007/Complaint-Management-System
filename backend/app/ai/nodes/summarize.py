@@ -7,7 +7,7 @@ introducing a new calling convention for one feature.
 
 import logging
 
-from app.ai.llm_client import LLMJSONError, call_llm_for_json
+from app.ai.llm_client import LLMError, call_llm_for_json
 from app.ai.prompts.summary_prompt import SUMMARY_SYSTEM_PROMPT, build_summary_user_prompt
 from app.config import settings
 
@@ -21,8 +21,8 @@ def generate_summary(complaint_data: dict) -> dict:
             user_prompt=build_summary_user_prompt(complaint_data),
             model_name=settings.GROQ_EXTRACTION_MODEL,
         )
-    except LLMJSONError as e:
-        logger.error(f"Summary generation LLM call failed entirely: {e}")
+    except LLMError as e:
+        logger.error("summary_llm_fallback | category=%s", e.category)
         # Product/batch/customer/severity are copied straight from the
         # complaint record, not AI-derived — no reason to drop them just
         # because the LLM call (which only produces the prose summary and
