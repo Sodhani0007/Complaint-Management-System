@@ -15,18 +15,23 @@ class ComplaintGraphState(TypedDict, total=False):
     # --- input ---
     raw_input: str
     input_type: str  # 'pdf' | 'docx' | 'eml' | 'text'
+    batch_has_prior_complaints: bool
 
     # --- extraction ---
     extracted_fields: dict | None
     extraction_confidence: float | None
+    extraction_warnings: list[str]
+    low_confidence: bool
     validation_errors: list[str]
     retry_count: int
 
     # --- risk classification ---
     risk_assessment: dict | None
+    risk_review_reasons: list[str]
 
     # --- routing / control flow ---
     requires_manual_review: bool
+    review_reasons: list[str]
 
     # --- final assembled output returned to the API layer ---
     final_output: dict | None

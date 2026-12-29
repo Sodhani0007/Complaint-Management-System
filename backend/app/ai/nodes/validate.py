@@ -10,6 +10,8 @@ returns a string) separate is a LangGraph convention worth following: nodes
 update state, conditional-edge functions decide the next node name.
 """
 
+import math
+
 from app.ai.prompts.extraction_prompt import REQUIRED_FIELDS
 from app.ai.state import ComplaintGraphState
 
@@ -17,20 +19,39 @@ MIN_CONFIDENCE_THRESHOLD = 0.5
 MAX_RETRIES = 2
 
 
+def _coerce_confidence(value: object) -> float:
+    if isinstance(value, bool) or value is None:
+        return 0.0
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(numeric) or numeric < 0.0 or numeric > 1.0:
+        return 0.0
+    return numeric
+
+
 def validate_extraction(state: ComplaintGraphState) -> dict:
     fields = state.get("extracted_fields") or {}
-    confidence = state.get("extraction_confidence") or 0.0
+    confidence = _coerce_confidence(state.get("extraction_confidence"))
+    warnings = list(state.get("extraction_warnings") or [])
 
     missing = [f for f in REQUIRED_FIELDS if not fields.get(f)]
+    low_confidence = confidence < MIN_CONFIDENCE_THRESHOLD
 
     errors: list[str] = []
     if missing:
         errors.append(f"missing_required_fields: {', '.join(missing)}")
-    if confidence < MIN_CONFIDENCE_THRESHOLD:
-        errors.append(f"low_confidence: {confidence}")
+    if low_confidence:
+        errors.append(f"low_confidence: {confidence:.2f}")
+    errors.extend(warnings)
 
     return {
-        "validation_errors": missing,  # field names, not the formatted string — the retry prompt needs raw names
+        "validation_errors": missing,  # raw field names for targeted retry prompts
+        "low_confidence": low_confidence,
+        "extraction_confidence": confidence,
+        "extraction_warnings": warnings,
+        "review_reasons": errors,
         "retry_count": state.get("retry_count", 0) + 1,
     }
 
@@ -38,13 +59,18 @@ def validate_extraction(state: ComplaintGraphState) -> dict:
 def decide_after_validation(state: ComplaintGraphState) -> str:
     """
     Routing logic:
-    - if required fields are missing AND we haven't hit the retry cap → loop back to extract_fields
-    - otherwise (valid, or retries exhausted) → proceed to classify_risk,
-      with `requires_manual_review` set so the frontend can flag remaining gaps
+    - if required fields are missing, confidence is below threshold, or
+      structured-output warnings occurred AND retries remain -> loop back to
+      extract_fields
+    - otherwise (valid, or retries exhausted) -> proceed to classify_risk,
+      where `requires_manual_review` will flag any remaining gaps or low
+      confidence for the human reviewer.
     """
     missing = state.get("validation_errors", [])
+    low_confidence = state.get("low_confidence", False)
+    warnings = state.get("extraction_warnings", [])
     retry_count = state.get("retry_count", 0)
 
-    if missing and retry_count <= MAX_RETRIES:
+    if (missing or low_confidence or warnings) and retry_count <= MAX_RETRIES:
         return "retry"
     return "proceed"

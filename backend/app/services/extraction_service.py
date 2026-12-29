@@ -56,4 +56,6 @@ class ExtractionService:
             confidence_score=result.get("extraction_confidence", 0.0),
             model_used=settings.GROQ_EXTRACTION_MODEL,
             missing_required_fields=result.get("missing_required_fields", []),
+            requires_manual_review=bool(result.get("requires_manual_review", False)),
+            review_reasons=list(result.get("review_reasons") or []),
         )

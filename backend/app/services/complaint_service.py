@@ -14,10 +14,10 @@ import difflib
 import logging
 
 from app.ai.nodes.completeness import check_completeness
-from app.ai.nodes.risk_classify import _contains_safety_keyword, classify_risk
+from app.ai.nodes.risk_classify import classify_risk, contains_safety_keyword
 from app.ai.nodes.summarize import generate_summary
 from app.core.exceptions import ComplaintNotFoundError
-from app.models.complaint import Complaint, Priority
+from app.models.complaint import Complaint, Priority, Severity
 from app.repositories.complaint_repository import ComplaintRepository
 from app.schemas.bonus_features import (
     CompletenessCheckResult,
@@ -80,7 +80,17 @@ class ComplaintService:
         )
 
         prior_complaint_count = self.repository.count_prior_complaints_for_batch(batch.id)
-        final_priority = self._apply_priority_escalation(payload.priority, prior_complaint_count)
+        # Deterministic safety enforcement at the persistence boundary: callers
+        # cannot silently downgrade a safety-relevant complaint below
+        # Critical/High. Full server-owned original source provenance (checking
+        # immutable raw_source_text alongside description) is scheduled for Phase 2.
+        safety_rule_applied = contains_safety_keyword(payload.description)
+        if safety_rule_applied:
+            final_severity = Severity.CRITICAL
+            final_priority = Priority.HIGH
+        else:
+            final_severity = payload.severity
+            final_priority = self._apply_priority_escalation(payload.priority, prior_complaint_count)
 
         complaint = Complaint(
             batch_id=batch.id,
@@ -91,7 +101,7 @@ class ComplaintService:
             complaint_date=payload.complaint_date,
             description=payload.description,
             quantity_affected=payload.quantity_affected,
-            severity=payload.severity,
+            severity=final_severity,
             priority=final_priority,
             ai_confidence=payload.ai_confidence,
             raw_source_text=None,
@@ -113,6 +123,8 @@ class ComplaintService:
         logger.info(
             f"Complaint {saved.id} saved | batch={batch.lot_number} "
             f"| prior_complaints_on_batch={prior_complaint_count} "
+            f"| safety_rule_applied={safety_rule_applied} "
+            f"| severity: {payload.severity} -> {final_severity} "
             f"| priority: {payload.priority} -> {final_priority}"
         )
         return ComplaintRead.model_validate(saved)
@@ -225,6 +237,7 @@ class ComplaintService:
             raise ComplaintNotFoundError(f"Complaint {complaint_id} not found")
 
         description = complaint.description or ""
+        raw_source_text = complaint.raw_source_text or ""
         prior_count = (
             self.repository.count_prior_complaints_for_batch(complaint.batch_id)
             if complaint.batch_id
@@ -232,6 +245,7 @@ class ComplaintService:
         )
 
         state = {
+            "raw_input": raw_source_text,
             "extracted_fields": {
                 "description": description,
                 "product_name": complaint.product.name if complaint.product else None,
@@ -240,7 +254,7 @@ class ComplaintService:
             "batch_has_prior_complaints": prior_count > 0,
         }
         result = classify_risk(state)["risk_assessment"]
-        business_rule_applied = _contains_safety_keyword(description)
+        business_rule_applied = contains_safety_keyword(description) or contains_safety_keyword(raw_source_text)
 
         recommended_escalation = (
             "Immediate escalation to QA lead and regulatory reporting review required."

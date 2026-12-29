@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     def validate_deployment(self):
         if self.ENVIRONMENT == "production" and self.DEBUG:
             raise ValueError("DEBUG must be false in production")
+        if self.ENVIRONMENT == "production" and self.DEMO_MODE and self.ADMIN_EMAIL:
+            raise ValueError(
+                "DEMO_MODE cannot be enabled alongside ADMIN_EMAIL in production; "
+                "use separate deployments and databases for public demo and private data."
+            )
         if bool(self.ADMIN_EMAIL) != bool(self.ADMIN_PASSWORD):
             raise ValueError("Set both ADMIN_EMAIL and ADMIN_PASSWORD")
         if self.ADMIN_PASSWORD and len(self.ADMIN_PASSWORD) < 16:

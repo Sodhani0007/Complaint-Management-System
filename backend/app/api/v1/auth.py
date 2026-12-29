@@ -9,6 +9,7 @@ from app.core.security import (
     bearer,
     consume_quota,
     current_user,
+    is_demo_environment_isolated,
     issue_session,
     token_digest,
     verify_password,
@@ -46,6 +47,8 @@ def login(payload: Login, response: Response, db: Session = Depends(get_db)):
 def demo_login(response: Response, db: Session = Depends(get_db)):
     if not settings.DEMO_MODE:
         raise HTTPException(404, "Demo access is disabled")
+    if not is_demo_environment_isolated(db):
+        raise HTTPException(403, "Demo access is blocked on non-isolated production databases")
     consume_quota(db, "demo-logins", 60, hourly=True)
     user = db.scalar(select(User).where(User.email == "demo@example.invalid", User.role == "demo"))
     if user is None or not user.active:

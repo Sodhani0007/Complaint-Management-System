@@ -10,7 +10,8 @@ import { FileDropzone } from "./FileDropzone";
 
 export function AIAssistantPanel() {
   const dispatch = useAppDispatch();
-  const { status, confidenceScore, missingRequiredFields, errorMessage } = useAppSelector((s) => s.extraction);
+  const { status, confidenceScore, missingRequiredFields, requiresManualReview, reviewReasons, errorMessage } =
+    useAppSelector((s) => s.extraction);
   const [pastedText, setPastedText] = useState("");
   const [showPasteBox, setShowPasteBox] = useState(false);
 
@@ -137,22 +138,32 @@ export function AIAssistantPanel() {
         style={{
           marginTop: "20px",
           padding: "14px",
-          background: "var(--color-accent-bg)",
+          background: requiresManualReview && status === "done" ? "var(--color-critical-bg)" : "var(--color-accent-bg)",
+          color: requiresManualReview && status === "done" ? "var(--color-critical)" : "inherit",
           borderRadius: "var(--radius-md)",
           fontSize: "13px",
           lineHeight: 1.5,
         }}
       >
-        <span style={{ marginRight: "6px" }}>🤖</span>
+        <span style={{ marginRight: "6px" }}>{requiresManualReview && status === "done" ? "⚠️" : "🤖"}</span>
         {status === "idle" &&
           "Upload a complaint document or paste text above. I will automatically extract the details and populate the form for you."}
         {status === "done" && confidenceScore !== null && (
           <>
             Extraction complete with {Math.round(confidenceScore * 100)}% confidence.
-            {missingRequiredFields.length > 0 && (
+            {requiresManualReview && (
+              <>
+                {" "}
+                <strong>Manual review required</strong> before saving.
+                {reviewReasons.length > 0 && ` Reasons: ${reviewReasons.join("; ")}.`}
+              </>
+            )}
+            {!requiresManualReview && missingRequiredFields.length > 0 && (
               <> A few required fields ({missingRequiredFields.join(", ")}) need your review — please fill them in below.</>
             )}
-            {missingRequiredFields.length === 0 && <> Please review the populated fields before saving.</>}
+            {!requiresManualReview && missingRequiredFields.length === 0 && (
+              <> Please review the populated fields before saving.</>
+            )}
           </>
         )}
         {isExtracting && "Reading the document now — this usually takes a few seconds."}

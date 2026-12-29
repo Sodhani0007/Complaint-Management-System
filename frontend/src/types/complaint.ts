@@ -32,6 +32,8 @@ export interface ExtractionResponse {
   confidence_score: number;
   model_used: string;
   missing_required_fields: string[];
+  requires_manual_review: boolean;
+  review_reasons: string[];
 }
 
 export interface ComplaintCreatePayload {

@@ -19,6 +19,7 @@ from app.ai.prompts.extraction_prompt import (
 )
 from app.ai.state import ComplaintGraphState
 from app.config import settings
+from app.schemas.extraction import validate_extracted_payload
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +28,17 @@ def extract_fields(state: ComplaintGraphState) -> dict:
     raw_input = state["raw_input"]
     retry_count = state.get("retry_count", 0)
     validation_errors = state.get("validation_errors", [])
+    extraction_warnings = state.get("extraction_warnings", [])
+    low_confidence = state.get("low_confidence", False)
 
-    if retry_count > 0 and validation_errors:
-        user_prompt = build_extraction_retry_prompt(raw_input, validation_errors)
+    retry_targets = list(validation_errors)
+    if not retry_targets and extraction_warnings:
+        retry_targets = list(extraction_warnings)
+    if not retry_targets and low_confidence:
+        retry_targets = ["low confidence — verify all extracted fields against the source document"]
+
+    if retry_count > 0 and retry_targets:
+        user_prompt = build_extraction_retry_prompt(raw_input, retry_targets)
     else:
         user_prompt = build_extraction_user_prompt(raw_input)
 
@@ -48,10 +57,15 @@ def extract_fields(state: ComplaintGraphState) -> dict:
         return {
             "extracted_fields": {},
             "extraction_confidence": 0.0,
+            "extraction_warnings": ["extraction_llm_failure"],
         }
 
-    confidence = result.pop("confidence", 0.0)
+    sanitized_fields, confidence, warnings = validate_extracted_payload(result)
+    if warnings:
+        logger.warning(f"Extraction output required sanitization: {warnings}")
+
     return {
-        "extracted_fields": result,
-        "extraction_confidence": float(confidence),
+        "extracted_fields": sanitized_fields,
+        "extraction_confidence": confidence,
+        "extraction_warnings": warnings,
     }
