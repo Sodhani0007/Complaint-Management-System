@@ -20,10 +20,12 @@ from app.core.exceptions import (
     FileTooLargeError,
     IdempotencyConflictError,
     InvalidBatchReferenceError,
+    InvalidStatusTransitionError,
     NoInputProvidedError,
+    StatusConflictError,
     UnsupportedFileTypeError,
 )
-from app.core.security import allow_ai, allow_write, current_session_token_hash, current_user
+from app.core.security import allow_ai, allow_lifecycle_write, allow_write, current_session_token_hash, current_user
 from app.models.auth import User
 from app.schemas.bonus_features import (
     CompletenessCheckResult,
@@ -31,7 +33,13 @@ from app.schemas.bonus_features import (
     RiskAssessmentResult,
     SummaryResult,
 )
-from app.schemas.complaint import ComplaintCreate, ComplaintListParams, ComplaintRead
+from app.schemas.complaint import (
+    ComplaintCreate,
+    ComplaintListParams,
+    ComplaintRead,
+    ComplaintSummaryRead,
+    ComplaintTransitionRequest,
+)
 from app.schemas.extraction import ExtractionResponse
 from app.services.complaint_service import ComplaintService
 from app.services.document_service import SUPPORTED_EXTENSIONS
@@ -148,6 +156,11 @@ def create_complaint(
     return complaint
 
 
+@router.get("/summary", response_model=ComplaintSummaryRead)
+def complaint_summary_metrics(service: ComplaintService = Depends(get_complaint_service)):
+    return service.get_summary()
+
+
 @router.get("/{complaint_id}", response_model=ComplaintRead)
 def get_complaint(complaint_id: int, service: ComplaintService = Depends(get_complaint_service)):
     try:
@@ -156,12 +169,42 @@ def get_complaint(complaint_id: int, service: ComplaintService = Depends(get_com
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
+@router.post(
+    "/{complaint_id}/transitions",
+    response_model=ComplaintRead,
+    dependencies=[Depends(allow_lifecycle_write)],
+)
+def transition_complaint_status(
+    complaint_id: int,
+    payload: ComplaintTransitionRequest,
+    user: User = Depends(current_user),
+    service: ComplaintService = Depends(get_complaint_service),
+):
+    try:
+        return service.transition_status(
+            complaint_id,
+            payload,
+            actor_user_id=user.id,
+            actor_email=user.email,
+            actor_role=user.role,
+        )
+    except ComplaintNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except InvalidStatusTransitionError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except StatusConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
 @router.get("", response_model=list[ComplaintRead])
 def list_complaints(
+    response: Response,
     params: ComplaintListParams = Depends(),
     service: ComplaintService = Depends(get_complaint_service),
 ):
-    return service.list_complaints(params)
+    items, total = service.list_complaints(params)
+    response.headers["X-Total-Count"] = str(total)
+    return items
 
 
 # --- Bonus AI features — all operate on an already-saved complaint ---

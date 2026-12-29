@@ -28,7 +28,15 @@ async def lifespan(app: FastAPI):
 
     # Register relationships before serving requests. Migration imports also
     # register the full schema independently of application startup.
-    from app.models import ai_extraction, auth, batch, complaint, complaint_document, product  # noqa: F401
+    from app.models import (  # noqa: F401
+        ai_extraction,
+        auth,
+        batch,
+        complaint,
+        complaint_document,
+        complaint_status_event,
+        product,
+    )
 
     # Schema changes are explicit Alembic migrations, run before serving traffic.
 
@@ -47,6 +55,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Total-Count", "Idempotency-Replayed"],
 )
 
 app.include_router(api_router)
@@ -72,7 +81,7 @@ def readiness_check():
         with engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
             connection.execute(text("SELECT id FROM users LIMIT 1"))
-        if revision != "0003":
+        if revision != "0004":
             raise HTTPException(503, "Database migrations are not current")
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Database unavailable or not migrated") from exc

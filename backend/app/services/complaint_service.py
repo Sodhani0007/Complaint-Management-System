@@ -27,9 +27,12 @@ from app.core.exceptions import (
     ExtractionExpiredError,
     ExtractionNotFoundError,
     IdempotencyConflictError,
+    InvalidStatusTransitionError,
+    StatusConflictError,
 )
 from app.core.security import utcnow
-from app.models.complaint import Complaint, Priority, Severity
+from app.models.complaint import Complaint, ComplaintStatus, Priority, Severity
+from app.models.complaint_status_event import ComplaintStatusEvent
 from app.repositories.complaint_repository import ComplaintRepository
 from app.schemas.bonus_features import (
     CompletenessCheckResult,
@@ -38,7 +41,14 @@ from app.schemas.bonus_features import (
     RiskAssessmentResult,
     SummaryResult,
 )
-from app.schemas.complaint import ComplaintCreate, ComplaintListParams, ComplaintRead
+from app.schemas.complaint import (
+    ComplaintCreate,
+    ComplaintListParams,
+    ComplaintRead,
+    ComplaintStatusEventRead,
+    ComplaintSummaryRead,
+    ComplaintTransitionRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +56,13 @@ _PRIORITY_ESCALATION = {
     Priority.LOW: Priority.MEDIUM,
     Priority.MEDIUM: Priority.HIGH,
     Priority.HIGH: Priority.HIGH,  # already at the top, nowhere to escalate to
+}
+
+ALLOWED_STATUS_TRANSITIONS: dict[ComplaintStatus, list[ComplaintStatus]] = {
+    ComplaintStatus.PENDING_TRIAGE: [ComplaintStatus.UNDER_INVESTIGATION],
+    ComplaintStatus.UNDER_INVESTIGATION: [ComplaintStatus.RESOLVED],
+    ComplaintStatus.RESOLVED: [ComplaintStatus.CLOSED, ComplaintStatus.UNDER_INVESTIGATION],
+    ComplaintStatus.CLOSED: [ComplaintStatus.UNDER_INVESTIGATION],
 }
 
 # Below this, two complaints are considered unrelated rather than possible
@@ -80,11 +97,19 @@ def _complaint_to_read(complaint: Complaint) -> ComplaintRead:
     extraction = None
     if complaint.extractions:
         extraction = max(complaint.extractions, key=lambda e: e.id or 0)
+    history = [
+        ComplaintStatusEventRead.model_validate(evt)
+        for evt in (complaint.status_events or [])
+    ]
     return ComplaintRead(
         id=complaint.id,
         batch_id=complaint.batch_id,
         product_id=complaint.product_id,
+        product_name=complaint.product.name if complaint.product else None,
         product_strength_grade=complaint.product.strength_grade if complaint.product else None,
+        batch_lot_number=complaint.batch.lot_number if complaint.batch else None,
+        manufacturing_date=complaint.batch.manufacture_date if complaint.batch else None,
+        expiry_date=complaint.batch.expiry_date if complaint.batch else None,
         complaint_source=complaint.complaint_source,
         customer_name=complaint.customer_name,
         complaint_type=complaint.complaint_type,
@@ -99,6 +124,13 @@ def _complaint_to_read(complaint: Complaint) -> ComplaintRead:
         ai_model_used=extraction.model_used if extraction else None,
         prompt_version=extraction.prompt_version if extraction else None,
         status=complaint.status,
+        version=complaint.version or 1,
+        investigation_notes=complaint.investigation_notes,
+        resolution_summary=complaint.resolution_summary,
+        resolved_at=complaint.resolved_at,
+        closed_at=complaint.closed_at,
+        allowed_transitions=list(ALLOWED_STATUS_TRANSITIONS.get(complaint.status, [])),
+        status_history=history,
         created_at=complaint.created_at,
         updated_at=complaint.updated_at,
     )
@@ -240,15 +272,121 @@ class ComplaintService:
             raise ComplaintNotFoundError(f"Complaint {complaint_id} not found")
         return _complaint_to_read(complaint)
 
-    def list_complaints(self, params: ComplaintListParams) -> list[ComplaintRead]:
-        complaints = self.repository.list_complaints(
+    def list_complaints(self, params: ComplaintListParams) -> tuple[list[ComplaintRead], int]:
+        complaints, total = self.repository.list_complaints(
             page=params.page,
             page_size=params.page_size,
+            q=params.q,
             severity=params.severity,
+            priority=params.priority,
             status=params.status,
             product_id=params.product_id,
+            sort=params.sort,
         )
-        return [_complaint_to_read(c) for c in complaints]
+        return [_complaint_to_read(c) for c in complaints], total
+
+    def get_summary(self) -> ComplaintSummaryRead:
+        return ComplaintSummaryRead(**self.repository.get_complaint_summary())
+
+    def transition_status(
+        self,
+        complaint_id: int,
+        payload: ComplaintTransitionRequest,
+        *,
+        actor_user_id: int | None,
+        actor_email: str | None,
+        actor_role: str | None,
+    ) -> ComplaintRead:
+        complaint = self.repository.get_complaint(complaint_id)
+        if not complaint:
+            raise ComplaintNotFoundError(f"Complaint {complaint_id} not found")
+
+        if complaint.version != payload.expected_version:
+            raise StatusConflictError(
+                "Complaint was modified by another request. Please refresh and try again."
+            )
+
+        current_status = complaint.status
+        target_status = payload.target_status
+        allowed = ALLOWED_STATUS_TRANSITIONS.get(current_status, [])
+        if target_status not in allowed:
+            raise InvalidStatusTransitionError(
+                f"Transition from '{current_status.value}' to '{target_status.value}' is not permitted."
+            )
+
+        merged_investigation = (
+            payload.investigation_notes
+            if payload.investigation_notes is not None
+            else complaint.investigation_notes
+        )
+        merged_resolution = (
+            payload.resolution_summary
+            if payload.resolution_summary is not None
+            else complaint.resolution_summary
+        )
+
+        if target_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}:
+            if not merged_resolution or not merged_resolution.strip():
+                raise InvalidStatusTransitionError(
+                    "A resolution summary is required before resolving or closing a complaint."
+                )
+
+        if current_status == ComplaintStatus.CLOSED and target_status == ComplaintStatus.UNDER_INVESTIGATION:
+            if not payload.note or not payload.note.strip():
+                raise InvalidStatusTransitionError(
+                    "A justification note is required to reopen a closed complaint."
+                )
+
+        now = utcnow()
+        resolved_at = complaint.resolved_at
+        closed_at = complaint.closed_at
+        if target_status == ComplaintStatus.RESOLVED:
+            resolved_at = now
+        elif target_status == ComplaintStatus.CLOSED:
+            if resolved_at is None:
+                resolved_at = now
+            closed_at = now
+        elif target_status == ComplaintStatus.UNDER_INVESTIGATION:
+            closed_at = None
+
+        event_note = payload.note.strip() if payload.note else None
+        if not event_note and target_status == ComplaintStatus.RESOLVED:
+            event_note = merged_resolution.strip() if merged_resolution else None
+
+        try:
+            self.repository.update_complaint_status_atomic(
+                complaint_id=complaint.id,
+                expected_version=payload.expected_version,
+                new_status=target_status,
+                investigation_notes=merged_investigation,
+                resolution_summary=merged_resolution,
+                resolved_at=resolved_at,
+                closed_at=closed_at,
+                updated_at=now,
+            )
+            self.repository.create_status_event(
+                ComplaintStatusEvent(
+                    complaint_id=complaint.id,
+                    previous_status=current_status.value,
+                    new_status=target_status.value,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    actor_role=actor_role,
+                    note=event_note,
+                    created_at=now,
+                )
+            )
+            self.repository.commit()
+        except Exception:
+            self.repository.rollback()
+            raise
+
+        logger.info(
+            f"Complaint {complaint.id} transitioned | {current_status.value} -> {target_status.value} "
+            f"| actor_role={actor_role} | version={payload.expected_version}->{payload.expected_version + 1}"
+        )
+        updated = self.repository.get_complaint(complaint.id)
+        return _complaint_to_read(updated)
 
     @staticmethod
     def _apply_priority_escalation(priority: Priority | None, prior_complaint_count: int) -> Priority | None:

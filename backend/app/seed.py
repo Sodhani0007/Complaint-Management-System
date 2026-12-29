@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.core.security import hash_password, verify_password
 from app.db.session import SessionLocal
-from app.models import ai_extraction, complaint_document  # noqa: F401
+from app.models import ai_extraction, complaint_document, complaint_status_event  # noqa: F401
 from app.models.auth import User
 from app.models.batch import Batch
 from app.models.complaint import Complaint, Priority, Severity

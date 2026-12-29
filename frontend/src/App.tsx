@@ -107,7 +107,7 @@ function App() {
     {config?.demo_enabled && <p className="demo-notice">Shared demo · Synthetic data only · Daily usage is limited.
       {!config.live_ai_enabled && " Live AI is unavailable; use Load synthetic sample or fill in the form."}</p>}
     {error && <p className="demo-error" role="alert">{error}</p>}
-    {tab === "intake" ? <ComplaintIntakePage /> : <ComplaintInbox />}
+    {tab === "intake" ? <ComplaintIntakePage /> : <ComplaintInbox userRole={session.role} />}
   </>;
 }
 
