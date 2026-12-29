@@ -7,6 +7,8 @@ import { InsightsPanel } from "../ComplaintForm/InsightsPanel";
 interface ComplaintDetailModalProps {
   complaint: ComplaintRead;
   userRole: string;
+  refreshing?: boolean;
+  refreshError?: string;
   onClose: () => void;
   onUpdated: (updated: ComplaintRead) => void;
 }
@@ -30,6 +32,8 @@ function provenanceLabel(source: string | null | undefined): string {
 export function ComplaintDetailModal({
   complaint,
   userRole,
+  refreshing = false,
+  refreshError = "",
   onClose,
   onUpdated,
 }: ComplaintDetailModalProps) {
@@ -44,15 +48,47 @@ export function ComplaintDetailModal({
   const [investigationNotes, setInvestigationNotes] = useState(complaint.investigation_notes ?? "");
   const [resolutionSummary, setResolutionSummary] = useState(complaint.resolution_summary ?? "");
   const [transitionNote, setTransitionNote] = useState("");
+  const [draftVersion, setDraftVersion] = useState(complaint.version);
+  const [hasNewerServerVersion, setHasNewerServerVersion] = useState(false);
+  const isDirtyRef = useRef(false);
+  const prevComplaintIdRef = useRef(complaint.id);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionSuccess, setActionSuccess] = useState("");
 
   useEffect(() => {
-    setTargetStatus(complaint.allowed_transitions[0] ?? "");
-    setInvestigationNotes(complaint.investigation_notes ?? "");
-    setResolutionSummary(complaint.resolution_summary ?? "");
-  }, [complaint]);
+    if (prevComplaintIdRef.current !== complaint.id) {
+      prevComplaintIdRef.current = complaint.id;
+      isDirtyRef.current = false;
+      setHasNewerServerVersion(false);
+      setDraftVersion(complaint.version);
+      setTargetStatus(complaint.allowed_transitions[0] ?? "");
+      setInvestigationNotes(complaint.investigation_notes ?? "");
+      setResolutionSummary(complaint.resolution_summary ?? "");
+      setTransitionNote("");
+      return;
+    }
+    if (complaint.version !== draftVersion) {
+      if (isDirtyRef.current) {
+        // Never overwrite unsaved admin edits; keep draftVersion so optimistic
+        // concurrency (409) still protects against silent overwrites.
+        setHasNewerServerVersion(true);
+      } else {
+        setDraftVersion(complaint.version);
+        setHasNewerServerVersion(false);
+        setTargetStatus(complaint.allowed_transitions[0] ?? "");
+        setInvestigationNotes(complaint.investigation_notes ?? "");
+        setResolutionSummary(complaint.resolution_summary ?? "");
+      }
+    }
+  }, [
+    complaint.id,
+    complaint.version,
+    complaint.allowed_transitions,
+    complaint.investigation_notes,
+    complaint.resolution_summary,
+    draftVersion,
+  ]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -104,11 +140,17 @@ export function ComplaintDetailModal({
     try {
       const updated = await transitionComplaint(complaint.id, {
         target_status: targetStatus,
-        expected_version: complaint.version,
+        expected_version: draftVersion,
         note: transitionNote.trim() || null,
         investigation_notes: investigationNotes.trim() || null,
         resolution_summary: resolutionSummary.trim() || null,
       });
+      isDirtyRef.current = false;
+      setHasNewerServerVersion(false);
+      setDraftVersion(updated.version);
+      setTargetStatus(updated.allowed_transitions[0] ?? "");
+      setInvestigationNotes(updated.investigation_notes ?? "");
+      setResolutionSummary(updated.resolution_summary ?? "");
       setTransitionNote("");
       setActionSuccess(`Status updated to ${updated.status}.`);
       onUpdated(updated);
@@ -144,7 +186,13 @@ export function ComplaintDetailModal({
                 tone={toneFromSeverity(complaint.severity)}
               />
               <Badge label={`Priority: ${complaint.priority || "Unassigned"}`} tone="neutral" />
+              {refreshing && <span className="modal-sync-note" role="status">Syncing latest…</span>}
             </div>
+            {refreshError && (
+              <p role="alert" className="modal-sync-error">
+                Could not refresh latest record: {refreshError}
+              </p>
+            )}
           </div>
           <button
             ref={closeButtonRef}
@@ -260,11 +308,20 @@ export function ComplaintDetailModal({
             {canMutateLifecycle ? (
               complaint.allowed_transitions.length > 0 ? (
                 <form className="lifecycle-form" onSubmit={handleTransition}>
+                  {hasNewerServerVersion && (
+                    <p role="alert" className="modal-sync-error">
+                      A newer version (v{complaint.version}) was loaded. Your unsaved draft was preserved; submit
+                      to check for conflicts or close and reopen to load the latest values.
+                    </p>
+                  )}
                   <label>
                     Next Status
                     <select
                       value={targetStatus}
-                      onChange={(e) => setTargetStatus(e.target.value as ComplaintStatus)}
+                      onChange={(e) => {
+                        isDirtyRef.current = true;
+                        setTargetStatus(e.target.value as ComplaintStatus);
+                      }}
                       required
                     >
                       {complaint.allowed_transitions.map((status) => (
@@ -280,7 +337,10 @@ export function ComplaintDetailModal({
                       rows={2}
                       maxLength={8000}
                       value={investigationNotes}
-                      onChange={(e) => setInvestigationNotes(e.target.value)}
+                      onChange={(e) => {
+                        isDirtyRef.current = true;
+                        setInvestigationNotes(e.target.value);
+                      }}
                       placeholder="Document root-cause findings or QA investigation steps…"
                     />
                   </label>
@@ -291,7 +351,10 @@ export function ComplaintDetailModal({
                       maxLength={8000}
                       required={needsResolution}
                       value={resolutionSummary}
-                      onChange={(e) => setResolutionSummary(e.target.value)}
+                      onChange={(e) => {
+                        isDirtyRef.current = true;
+                        setResolutionSummary(e.target.value);
+                      }}
                       placeholder="Summarize corrective action and justification before closing…"
                     />
                   </label>
@@ -302,7 +365,10 @@ export function ComplaintDetailModal({
                       maxLength={4000}
                       required={needsReopenNote}
                       value={transitionNote}
-                      onChange={(e) => setTransitionNote(e.target.value)}
+                      onChange={(e) => {
+                        isDirtyRef.current = true;
+                        setTransitionNote(e.target.value);
+                      }}
                       placeholder="Brief rationale recorded in the audit trail"
                     />
                   </label>

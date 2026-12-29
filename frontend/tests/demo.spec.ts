@@ -13,9 +13,26 @@ test("demo login, sample review, save, reopen, and logout", async ({ page }) => 
   const id = (await saved.innerText()).match(/#(\d+)/)![1];
   await page.getByRole("button", { name: "Saved complaints", exact: true }).click();
   const trigger = page.getByRole("button", { name: new RegExp(`Complaint #${id} ·`) });
+  await expect(trigger).toBeVisible();
+  // Hold the detail GET open to confirm the modal opens immediately from list data.
+  let detailCompleted = false;
+  let releaseDetail!: () => void;
+  let resolveRouteDone!: () => void;
+  const detailGate = new Promise<void>((resolve) => { releaseDetail = resolve; });
+  const detailRouteDone = new Promise<void>((resolve) => { resolveRouteDone = resolve; });
+  await page.route(`**/api/v1/complaints/${id}`, async (route) => {
+    await detailGate;
+    await route.continue();
+    detailCompleted = true;
+    resolveRouteDone();
+  });
   await trigger.click();
   const detail = page.getByRole("dialog", { name: `Complaint #${id}` });
   await expect(detail.getByRole("heading", { name: `Complaint #${id}`, exact: true })).toBeVisible();
+  expect(detailCompleted).toBe(false);
+  releaseDetail();
+  await detailRouteDone;
+  await page.unroute(`**/api/v1/complaints/${id}`);
   // Seeded batch already has a complaint, so Low escalates to Medium.
   await expect(detail.getByText("Priority: Medium", { exact: true })).toBeVisible();
   await expect(detail.getByText("Shared public demo accounts cannot change saved complaint lifecycle states", { exact: false })).toBeVisible();

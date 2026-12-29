@@ -67,6 +67,14 @@ button:disabled { cursor: wait; opacity: .6; }
 .modal-dl dd { margin: 0; overflow-wrap: anywhere; }
 .modal-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .modal-muted { color: #536171; font-size: 13px; margin: 0; }
+.modal-sync-note { font-size: 12px; color: #2563eb; align-self: center; font-weight: 500; }
+.modal-sync-error { margin: 8px 0 0; font-size: 12px; color: #b91c1c; }
+.demo-records.is-refreshing { opacity: 0.68; transition: opacity .15s ease; }
+.skeleton-card { background: white; border: 1px solid #e2e5ea; border-radius: 10px; padding: 18px 20px; display: grid; gap: 10px; }
+.skeleton-line { height: 14px; border-radius: 4px; background: linear-gradient(90deg, #eceff3 25%, #f7f8fa 50%, #eceff3 75%); background-size: 200% 100%; animation: inbox-shimmer 1.3s ease-in-out infinite; }
+.skeleton-line.short { width: 35%; }
+.skeleton-line.medium { width: 65%; }
+@keyframes inbox-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .modal-success { color: #15803d; background: #f0fdf4; padding: 10px 12px; border-radius: 6px; font-size: 13px; margin: 0; }
 .lifecycle-form { display: grid; gap: 12px; }
 .lifecycle-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; color: #374151; }
