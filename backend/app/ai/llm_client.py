@@ -66,13 +66,18 @@ def call_llm_for_json(
             response = llm.invoke(
                 [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
             )
-            raw_text = response.content.strip()
-            cleaned = _strip_markdown_fences(raw_text)
-            return json.loads(cleaned)
+            content = response.content
+            if not isinstance(content, str):
+                raise ValueError(f"LLM returned non-text content of type {type(content).__name__}")
+            cleaned = _strip_markdown_fences(content.strip())
+            parsed = json.loads(cleaned)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Expected JSON object from LLM, got {type(parsed).__name__}")
+            return parsed
 
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, ValueError) as e:
             last_error = e
-            logger.warning(f"LLM returned invalid JSON on attempt {attempt + 1}: {e}")
+            logger.warning(f"LLM returned invalid JSON structure on attempt {attempt + 1}: {e}")
         except Exception as e:  # network errors, rate limits, timeouts
             last_error = e
             logger.warning(f"LLM call failed on attempt {attempt + 1}: {e}")

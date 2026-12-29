@@ -1,4 +1,9 @@
-# Free-tier demo only. Database is provisioned separately on Neon.
+# Free-tier public synthetic demo ONLY.
+# IMPORTANT (data isolation):
+#   - `complaints-api` (DEMO_MODE: "true") MUST connect to a dedicated,
+#     synthetic-only Neon database and MUST NOT set ADMIN_EMAIL/ADMIN_PASSWORD.
+#   - Any private/real complaint deployment MUST be provisioned as a separate
+#     Render service with its own Neon database and DEMO_MODE: "false".
 services:
   - type: web
     name: complaints-api

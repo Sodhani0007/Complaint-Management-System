@@ -20,6 +20,8 @@ interface ExtractionState {
   confidenceScore: number | null;
   modelUsed: string | null;
   missingRequiredFields: string[];
+  requiresManualReview: boolean;
+  reviewReasons: string[];
   errorMessage: string | null;
 }
 
@@ -30,46 +32,60 @@ const initialState: ExtractionState = {
   confidenceScore: null,
   modelUsed: null,
   missingRequiredFields: [],
+  requiresManualReview: false,
+  reviewReasons: [],
   errorMessage: null,
 };
 
-export const runFileExtraction = createAsyncThunk<
-  { fields: ExtractedFields; extractionId: string; confidence: number; model: string; missing: string[] },
-  File,
-  { rejectValue: string }
->("extraction/fromFile", async (file, { rejectWithValue }) => {
-  try {
-    const result = await extractFromFile(file);
-    return {
-      fields: result.fields,
-      extractionId: result.extraction_id,
-      confidence: result.confidence_score,
-      model: result.model_used,
-      missing: result.missing_required_fields,
-    };
-  } catch (err) {
-    return rejectWithValue(extractErrorMessage(err));
-  }
-});
+interface ExtractionPayload {
+  fields: ExtractedFields;
+  extractionId: string;
+  confidence: number;
+  model: string;
+  missing: string[];
+  requiresManualReview: boolean;
+  reviewReasons: string[];
+}
 
-export const runTextExtraction = createAsyncThunk<
-  { fields: ExtractedFields; extractionId: string; confidence: number; model: string; missing: string[] },
-  string,
-  { rejectValue: string }
->("extraction/fromText", async (text, { rejectWithValue }) => {
-  try {
-    const result = await extractFromText(text);
-    return {
-      fields: result.fields,
-      extractionId: result.extraction_id,
-      confidence: result.confidence_score,
-      model: result.model_used,
-      missing: result.missing_required_fields,
-    };
-  } catch (err) {
-    return rejectWithValue(extractErrorMessage(err));
+export const runFileExtraction = createAsyncThunk<ExtractionPayload, File, { rejectValue: string }>(
+  "extraction/fromFile",
+  async (file, { rejectWithValue }) => {
+    try {
+      const result = await extractFromFile(file);
+      return {
+        fields: result.fields,
+        extractionId: result.extraction_id,
+        confidence: result.confidence_score,
+        model: result.model_used,
+        missing: result.missing_required_fields,
+        requiresManualReview: result.requires_manual_review ?? false,
+        reviewReasons: result.review_reasons ?? [],
+      };
+    } catch (err) {
+      return rejectWithValue(extractErrorMessage(err));
+    }
   }
-});
+);
+
+export const runTextExtraction = createAsyncThunk<ExtractionPayload, string, { rejectValue: string }>(
+  "extraction/fromText",
+  async (text, { rejectWithValue }) => {
+    try {
+      const result = await extractFromText(text);
+      return {
+        fields: result.fields,
+        extractionId: result.extraction_id,
+        confidence: result.confidence_score,
+        model: result.model_used,
+        missing: result.missing_required_fields,
+        requiresManualReview: result.requires_manual_review ?? false,
+        reviewReasons: result.review_reasons ?? [],
+      };
+    } catch (err) {
+      return rejectWithValue(extractErrorMessage(err));
+    }
+  }
+);
 
 const extractionSlice = createSlice({
   name: "extraction",
@@ -90,6 +106,8 @@ const extractionSlice = createSlice({
         state.confidenceScore = action.payload.confidence;
         state.modelUsed = action.payload.model;
         state.missingRequiredFields = action.payload.missing;
+        state.requiresManualReview = action.payload.requiresManualReview;
+        state.reviewReasons = action.payload.reviewReasons;
       })
       .addCase(runFileExtraction.rejected, (state, action: PayloadAction<string | undefined>) => {
         state.status = "error";
@@ -106,6 +124,8 @@ const extractionSlice = createSlice({
         state.confidenceScore = action.payload.confidence;
         state.modelUsed = action.payload.model;
         state.missingRequiredFields = action.payload.missing;
+        state.requiresManualReview = action.payload.requiresManualReview;
+        state.reviewReasons = action.payload.reviewReasons;
       })
       .addCase(runTextExtraction.rejected, (state, action: PayloadAction<string | undefined>) => {
         state.status = "error";

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,17 @@ def issue_session(db: Session, user: User) -> dict:
             "expires_in": settings.SESSION_TTL_MINUTES * 60}
 
 
+def is_demo_environment_isolated(db: Session) -> bool:
+    """In production, public demo access is only allowed against a dedicated
+    synthetic-only database with no non-demo accounts (admin/viewer)."""
+    if settings.ENVIRONMENT != "production":
+        return True
+    if settings.ADMIN_EMAIL:
+        return False
+    non_demo_user = db.scalar(select(User.id).where(User.role != "demo").limit(1))
+    return non_demo_user is None
+
+
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
@@ -60,7 +71,9 @@ def current_user(
     if session is None or session.expires_at <= utcnow():
         raise unauthorized
     user = db.get(User, session.user_id)
-    if user is None or not user.active or (user.role == "demo" and not settings.DEMO_MODE):
+    if user is None or not user.active:
+        raise unauthorized
+    if user.role == "demo" and (not settings.DEMO_MODE or not is_demo_environment_isolated(db)):
         raise unauthorized
     return user
 
