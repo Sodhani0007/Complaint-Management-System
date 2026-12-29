@@ -2,7 +2,7 @@ import enum
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -23,6 +23,7 @@ class Priority(str, enum.Enum):
 class ComplaintStatus(str, enum.Enum):
     PENDING_TRIAGE = "Pending Triage"
     UNDER_INVESTIGATION = "Under Investigation"
+    RESOLVED = "Resolved"
     CLOSED = "Closed"
 
 
@@ -41,6 +42,7 @@ class Complaint(Base):
         Index("ix_complaints_product_created_at", "product_id", "created_at"),
         Index("ix_complaints_status", "status"),
         Index("ix_complaints_severity", "severity"),
+        Index("ix_complaints_priority", "priority"),
         Index("ix_complaints_created_at", "created_at"),
     )
 
@@ -62,6 +64,11 @@ class Complaint(Base):
     status: Mapped[ComplaintStatus] = mapped_column(
         Enum(ComplaintStatus, native_enum=False), default=ComplaintStatus.PENDING_TRIAGE
     )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    investigation_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     raw_source_text: Mapped[str | None] = mapped_column(Text)
 
     idempotency_scope: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -78,4 +85,9 @@ class Complaint(Base):
     )
     extractions: Mapped[list["AIExtraction"]] = relationship(
         back_populates="complaint", cascade="all, delete-orphan"
+    )
+    status_events: Mapped[list["ComplaintStatusEvent"]] = relationship(
+        back_populates="complaint",
+        cascade="all, delete-orphan",
+        order_by="ComplaintStatusEvent.id.asc()",
     )

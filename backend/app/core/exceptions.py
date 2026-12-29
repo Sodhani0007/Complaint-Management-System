@@ -44,3 +44,11 @@ class ExtractionAlreadyUsedError(Exception):
 
 class IdempotencyConflictError(Exception):
     pass
+
+
+class InvalidStatusTransitionError(Exception):
+    pass
+
+
+class StatusConflictError(Exception):
+    pass

@@ -8,7 +8,47 @@
 
 export type Severity = "Critical" | "Major" | "Minor";
 export type Priority = "High" | "Medium" | "Low";
-export type ComplaintStatus = "Pending Triage" | "Under Investigation" | "Closed";
+export type ComplaintStatus = "Pending Triage" | "Under Investigation" | "Resolved" | "Closed";
+export type ComplaintSort = "newest" | "oldest" | "severity_desc" | "priority_desc";
+
+export interface ComplaintStatusEvent {
+  id: number;
+  complaint_id: number;
+  previous_status: string;
+  new_status: string;
+  actor_email: string | null;
+  actor_role: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface ComplaintTransitionPayload {
+  target_status: ComplaintStatus;
+  expected_version: number;
+  note?: string | null;
+  investigation_notes?: string | null;
+  resolution_summary?: string | null;
+}
+
+export interface ComplaintSummary {
+  total: number;
+  open_unresolved: number;
+  pending_triage: number;
+  under_investigation: number;
+  resolved: number;
+  closed: number;
+  critical: number;
+}
+
+export interface ComplaintListQuery {
+  page?: number;
+  page_size?: number;
+  q?: string;
+  severity?: Severity | "";
+  priority?: Priority | "";
+  status?: ComplaintStatus | "";
+  sort?: ComplaintSort;
+}
 
 export interface ExtractedFields {
   complaint_source: string | null;
@@ -63,6 +103,13 @@ export interface ComplaintRead extends ComplaintCreatePayload {
   ai_model_used?: string | null;
   prompt_version?: string | null;
   status: ComplaintStatus;
+  version: number;
+  investigation_notes?: string | null;
+  resolution_summary?: string | null;
+  resolved_at?: string | null;
+  closed_at?: string | null;
+  allowed_transitions: ComplaintStatus[];
+  status_history: ComplaintStatusEvent[];
   created_at: string;
   updated_at: string;
 }

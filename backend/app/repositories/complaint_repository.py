@@ -8,14 +8,15 @@ unit-testable with a mocked repository.
 
 from datetime import datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ExtractionAlreadyUsedError, InvalidBatchReferenceError
+from app.core.exceptions import ExtractionAlreadyUsedError, InvalidBatchReferenceError, StatusConflictError
 from app.models.ai_extraction import AIExtraction
 from app.models.batch import Batch
-from app.models.complaint import Complaint, ComplaintStatus, Severity
+from app.models.complaint import Complaint, ComplaintStatus, Priority, Severity
+from app.models.complaint_status_event import ComplaintStatusEvent
 from app.models.product import Product, normalize_identity_part
 
 
@@ -149,23 +150,171 @@ class ComplaintRepository:
     def get_complaint(self, complaint_id: int) -> Complaint | None:
         return self.db.get(Complaint, complaint_id)
 
+    @staticmethod
+    def _escape_like(term: str) -> str:
+        return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    def _apply_list_filters(
+        self,
+        stmt,
+        *,
+        q: str | None = None,
+        severity: Severity | None = None,
+        priority: Priority | None = None,
+        status: ComplaintStatus | None = None,
+        product_id: int | None = None,
+    ):
+        if severity is not None:
+            stmt = stmt.where(Complaint.severity == severity)
+        if priority is not None:
+            stmt = stmt.where(Complaint.priority == priority)
+        if status is not None:
+            stmt = stmt.where(Complaint.status == status)
+        if product_id is not None:
+            stmt = stmt.where(Complaint.product_id == product_id)
+        if q and q.strip():
+            cleaned = q.strip()
+            pattern = f"%{self._escape_like(cleaned.lower())}%"
+            clauses = [
+                func.lower(func.coalesce(Complaint.customer_name, "")).like(pattern, escape="\\"),
+                func.lower(func.coalesce(Product.name, "")).like(pattern, escape="\\"),
+                func.lower(func.coalesce(Batch.lot_number, "")).like(pattern, escape="\\"),
+            ]
+            numeric_q = cleaned.lstrip("#")
+            if numeric_q.isdigit():
+                clauses.append(Complaint.id == int(numeric_q))
+            stmt = stmt.outerjoin(Product, Complaint.product_id == Product.id).outerjoin(
+                Batch, Complaint.batch_id == Batch.id
+            ).where(or_(*clauses))
+        return stmt
+
     def list_complaints(
         self,
         page: int,
         page_size: int,
+        q: str | None = None,
         severity: Severity | None = None,
+        priority: Priority | None = None,
         status: ComplaintStatus | None = None,
         product_id: int | None = None,
-    ) -> list[Complaint]:
-        stmt = select(Complaint)
-        if severity:
-            stmt = stmt.where(Complaint.severity == severity)
-        if status:
-            stmt = stmt.where(Complaint.status == status)
-        if product_id:
-            stmt = stmt.where(Complaint.product_id == product_id)
-        stmt = stmt.order_by(Complaint.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
-        return list(self.db.execute(stmt).scalars().all())
+        sort: str = "newest",
+    ) -> tuple[list[Complaint], int]:
+        base = self._apply_list_filters(
+            select(Complaint),
+            q=q,
+            severity=severity,
+            priority=priority,
+            status=status,
+            product_id=product_id,
+        )
+        count_stmt = self._apply_list_filters(
+            select(func.count(Complaint.id)),
+            q=q,
+            severity=severity,
+            priority=priority,
+            status=status,
+            product_id=product_id,
+        )
+        total = int(self.db.execute(count_stmt).scalar_one())
+
+        if sort == "oldest":
+            order_by = (Complaint.created_at.asc(), Complaint.id.asc())
+        elif sort == "severity_desc":
+            sev_rank = case(
+                (Complaint.severity == Severity.CRITICAL, 3),
+                (Complaint.severity == Severity.MAJOR, 2),
+                (Complaint.severity == Severity.MINOR, 1),
+                else_=0,
+            )
+            order_by = (sev_rank.desc(), Complaint.created_at.desc(), Complaint.id.desc())
+        elif sort == "priority_desc":
+            pri_rank = case(
+                (Complaint.priority == Priority.HIGH, 3),
+                (Complaint.priority == Priority.MEDIUM, 2),
+                (Complaint.priority == Priority.LOW, 1),
+                else_=0,
+            )
+            order_by = (pri_rank.desc(), Complaint.created_at.desc(), Complaint.id.desc())
+        else:
+            order_by = (Complaint.created_at.desc(), Complaint.id.desc())
+
+        stmt = base.order_by(*order_by).offset((page - 1) * page_size).limit(page_size)
+        return list(self.db.execute(stmt).scalars().all()), total
+
+    def get_complaint_summary(self) -> dict[str, int]:
+        row = self.db.execute(
+            select(
+                func.count(Complaint.id).label("total"),
+                func.sum(
+                    case((Complaint.status == ComplaintStatus.PENDING_TRIAGE, 1), else_=0)
+                ).label("pending_triage"),
+                func.sum(
+                    case((Complaint.status == ComplaintStatus.UNDER_INVESTIGATION, 1), else_=0)
+                ).label("under_investigation"),
+                func.sum(
+                    case((Complaint.status == ComplaintStatus.RESOLVED, 1), else_=0)
+                ).label("resolved"),
+                func.sum(
+                    case((Complaint.status == ComplaintStatus.CLOSED, 1), else_=0)
+                ).label("closed"),
+                func.sum(
+                    case((Complaint.severity == Severity.CRITICAL, 1), else_=0)
+                ).label("critical"),
+            )
+        ).one()
+        total = int(row.total or 0)
+        pending = int(row.pending_triage or 0)
+        investigating = int(row.under_investigation or 0)
+        resolved = int(row.resolved or 0)
+        closed = int(row.closed or 0)
+        critical = int(row.critical or 0)
+        return {
+            "total": total,
+            "open_unresolved": pending + investigating,
+            "pending_triage": pending,
+            "under_investigation": investigating,
+            "resolved": resolved,
+            "closed": closed,
+            "critical": critical,
+        }
+
+    # --- complaint lifecycle transitions & audit history ---
+
+    def update_complaint_status_atomic(
+        self,
+        *,
+        complaint_id: int,
+        expected_version: int,
+        new_status: ComplaintStatus,
+        investigation_notes: str | None,
+        resolution_summary: str | None,
+        resolved_at: datetime | None,
+        closed_at: datetime | None,
+        updated_at: datetime,
+    ) -> None:
+        result = self.db.execute(
+            update(Complaint)
+            .where(Complaint.id == complaint_id, Complaint.version == expected_version)
+            .values(
+                status=new_status,
+                version=Complaint.version + 1,
+                investigation_notes=investigation_notes,
+                resolution_summary=resolution_summary,
+                resolved_at=resolved_at,
+                closed_at=closed_at,
+                updated_at=updated_at,
+            )
+        )
+        if result.rowcount != 1:
+            raise StatusConflictError(
+                "Complaint was modified by another request. Please refresh and try again."
+            )
+        self.db.flush()
+
+    def create_status_event(self, event: ComplaintStatusEvent) -> ComplaintStatusEvent:
+        self.db.add(event)
+        self.db.flush()
+        return event
 
     # --- server-owned AI extraction provenance ---
 

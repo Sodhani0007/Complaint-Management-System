@@ -133,3 +133,13 @@ def allow_ai(user: User = Depends(current_user), db: Session = Depends(get_db)) 
         raise HTTPException(503, "Live AI is unavailable. Use the synthetic sample or enter fields manually.")
     consume_quota(db, "ai", settings.AI_REQUESTS_PER_DAY)
     return user
+
+
+def allow_lifecycle_write(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(
+            403,
+            "Complaint lifecycle status transitions require an owner/admin account. "
+            "Shared demo accounts cannot modify saved complaint workflow states.",
+        )
+    return user

@@ -3,7 +3,15 @@ from sqlalchemy import create_engine
 
 from app.config import settings
 from app.db.base import Base
-from app.models import ai_extraction, auth, batch, complaint, complaint_document, product  # noqa: F401
+from app.models import (  # noqa: F401
+    ai_extraction,
+    auth,
+    batch,
+    complaint,
+    complaint_document,
+    complaint_status_event,
+    product,
+)
 
 target_metadata = Base.metadata
 

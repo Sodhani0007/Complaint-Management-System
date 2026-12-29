@@ -23,6 +23,14 @@ function toneFromSeverity(value: string | null | undefined): BadgeTone {
   return "neutral";
 }
 
+function toneFromStatus(value: string | null | undefined): BadgeTone {
+  if (value === "Pending Triage") return "major";
+  if (value === "Under Investigation") return "accent";
+  if (value === "Resolved") return "success";
+  if (value === "Closed") return "neutral";
+  return "neutral";
+}
+
 interface BadgeProps {
   label: string;
   tone?: BadgeTone;
@@ -47,4 +55,4 @@ export function Badge({ label, tone = "neutral" }: BadgeProps) {
   );
 }
 
-export { toneFromSeverity };
+export { toneFromSeverity, toneFromStatus };

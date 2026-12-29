@@ -1,7 +1,10 @@
 import axios from "axios";
 import type {
   ComplaintCreatePayload,
+  ComplaintListQuery,
   ComplaintRead,
+  ComplaintSummary,
+  ComplaintTransitionPayload,
   CompletenessCheckResult,
   DuplicateCheckResult,
   ExtractionResponse,
@@ -39,8 +42,30 @@ export async function enterDemo() {
   return (await client.post<Session>("/auth/demo")).data;
 }
 export async function logout() { await client.post("/auth/logout"); }
-export async function listComplaints() {
-  return (await client.get<ComplaintRead[]>("/complaints", { params: { page_size: 20 } })).data;
+export interface ComplaintListResult { items: ComplaintRead[]; total: number }
+export async function listComplaints(query: ComplaintListQuery = {}): Promise<ComplaintListResult> {
+  const params: Record<string, string | number> = {
+    page: query.page ?? 1,
+    page_size: query.page_size ?? 10,
+    sort: query.sort ?? "newest",
+  };
+  if (query.q && query.q.trim()) params.q = query.q.trim();
+  if (query.severity) params.severity = query.severity;
+  if (query.priority) params.priority = query.priority;
+  if (query.status) params.status = query.status;
+  const response = await client.get<ComplaintRead[]>("/complaints", { params });
+  const headerTotal = Number(response.headers["x-total-count"]);
+  const total = Number.isFinite(headerTotal) ? headerTotal : response.data.length;
+  return { items: response.data, total };
+}
+export async function getComplaintSummary(): Promise<ComplaintSummary> {
+  return (await client.get<ComplaintSummary>("/complaints/summary")).data;
+}
+export async function transitionComplaint(
+  id: number,
+  payload: ComplaintTransitionPayload
+): Promise<ComplaintRead> {
+  return (await client.post<ComplaintRead>(`/complaints/${id}/transitions`, payload)).data;
 }
 
 export async function extractFromFile(file: File): Promise<ExtractionResponse> {
