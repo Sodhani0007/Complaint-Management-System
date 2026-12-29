@@ -13,9 +13,19 @@ test("demo login, sample review, save, reopen, and logout", async ({ page }) => 
   const id = (await saved.innerText()).match(/#(\d+)/)![1];
   await page.getByRole("button", { name: "Saved complaints", exact: true }).click();
   const trigger = page.getByRole("button", { name: new RegExp(`Complaint #${id} ·`) });
+  await expect(trigger).toBeVisible();
+  // Delay detail GET to confirm the modal opens immediately from list data.
+  let detailCompleted = false;
+  await page.route(`**/api/v1/complaints/${id}`, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.continue();
+    detailCompleted = true;
+  });
   await trigger.click();
   const detail = page.getByRole("dialog", { name: `Complaint #${id}` });
   await expect(detail.getByRole("heading", { name: `Complaint #${id}`, exact: true })).toBeVisible();
+  expect(detailCompleted).toBe(false);
+  await page.unroute(`**/api/v1/complaints/${id}`);
   // Seeded batch already has a complaint, so Low escalates to Medium.
   await expect(detail.getByText("Priority: Medium", { exact: true })).toBeVisible();
   await expect(detail.getByText("Shared public demo accounts cannot change saved complaint lifecycle states", { exact: false })).toBeVisible();

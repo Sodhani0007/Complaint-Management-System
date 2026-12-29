@@ -376,3 +376,48 @@ def test_migration_0004_preserves_phase2_records_without_fabricating_history(mon
             events = conn.execute(text("SELECT COUNT(*) FROM complaint_status_events")).scalar_one()
             assert events == 0
         eng.dispose()
+
+
+def test_list_complaints_uses_constant_query_count_without_n_plus_1(client):
+    from sqlalchemy import event
+
+    from app.db.session import engine
+
+    with _admin_client() as admin:
+        for i in range(5):
+            _create_complaint(
+                admin,
+                product_name=f"Eager Product {i}",
+                batch_lot_number=f"EAGER-{i}",
+                customer_name=f"Clinic {i}",
+            )
+
+        def count_queries(page_size: int) -> int:
+            statements: list[str] = []
+
+            def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+                statements.append(statement)
+
+            event.listen(engine, "before_cursor_execute", before_cursor_execute)
+            try:
+                resp = admin.get("/api/v1/complaints", params={"page": 1, "page_size": page_size})
+                assert resp.status_code == 200
+                assert len(resp.json()) == page_size
+            finally:
+                event.remove(engine, "before_cursor_execute", before_cursor_execute)
+            # Filter out auth session lookup overhead — only count complaint/relation SELECTs.
+            return sum(
+                1
+                for s in statements
+                if s.lstrip().upper().startswith("SELECT")
+                and (
+                    "complaints" in s.lower()
+                    or "ai_extractions" in s.lower()
+                    or "complaint_status_events" in s.lower()
+                )
+            )
+
+        q1 = count_queries(1)
+        q5 = count_queries(5)
+        assert q1 == q5
+        assert q5 <= 4

@@ -18,7 +18,56 @@ const client = axios.create({
 });
 
 let sessionToken: string | null = null;
-export function setSessionToken(token: string | null) { sessionToken = token; }
+let cacheEpoch = 0;
+const CACHE_TTL_MS = 30_000;
+const listCache = new Map<string, { value: ComplaintListResult; fetchedAt: number }>();
+let summaryCache: { value: ComplaintSummary; fetchedAt: number } | null = null;
+
+export function invalidateComplaintCache() {
+  cacheEpoch += 1;
+  listCache.clear();
+  summaryCache = null;
+}
+
+export function setSessionToken(token: string | null) {
+  if (token !== sessionToken) {
+    invalidateComplaintCache();
+  }
+  sessionToken = token;
+}
+
+export function buildComplaintListCacheKey(query: ComplaintListQuery = {}): string {
+  return JSON.stringify({
+    page: query.page ?? 1,
+    page_size: query.page_size ?? 10,
+    q: query.q?.trim() ?? "",
+    severity: query.severity ?? "",
+    priority: query.priority ?? "",
+    status: query.status ?? "",
+    sort: query.sort ?? "newest",
+  });
+}
+
+export function getCachedComplaintList(query: ComplaintListQuery = {}): {
+  value: ComplaintListResult;
+  stale: boolean;
+} | null {
+  const entry = listCache.get(buildComplaintListCacheKey(query));
+  if (!entry) return null;
+  return { value: entry.value, stale: Date.now() - entry.fetchedAt > CACHE_TTL_MS };
+}
+
+export function getCachedComplaintSummary(): {
+  value: ComplaintSummary;
+  stale: boolean;
+} | null {
+  if (!summaryCache) return null;
+  return { value: summaryCache.value, stale: Date.now() - summaryCache.fetchedAt > CACHE_TTL_MS };
+}
+
+export function isRequestCanceled(error: unknown): boolean {
+  return axios.isCancel(error) || (axios.isAxiosError(error) && error.code === "ERR_CANCELED");
+}
 client.interceptors.request.use((config) => {
   if (sessionToken) config.headers.Authorization = `Bearer ${sessionToken}`;
   return config;
@@ -41,9 +90,18 @@ export async function login(email: string, password: string) {
 export async function enterDemo() {
   return (await client.post<Session>("/auth/demo")).data;
 }
-export async function logout() { await client.post("/auth/logout"); }
+export async function logout() {
+  try {
+    await client.post("/auth/logout");
+  } finally {
+    invalidateComplaintCache();
+  }
+}
 export interface ComplaintListResult { items: ComplaintRead[]; total: number }
-export async function listComplaints(query: ComplaintListQuery = {}): Promise<ComplaintListResult> {
+export async function listComplaints(
+  query: ComplaintListQuery = {},
+  signal?: AbortSignal
+): Promise<ComplaintListResult> {
   const params: Record<string, string | number> = {
     page: query.page ?? 1,
     page_size: query.page_size ?? 10,
@@ -53,19 +111,33 @@ export async function listComplaints(query: ComplaintListQuery = {}): Promise<Co
   if (query.severity) params.severity = query.severity;
   if (query.priority) params.priority = query.priority;
   if (query.status) params.status = query.status;
-  const response = await client.get<ComplaintRead[]>("/complaints", { params });
+  const requestToken = sessionToken;
+  const requestEpoch = cacheEpoch;
+  const response = await client.get<ComplaintRead[]>("/complaints", { params, signal });
   const headerTotal = Number(response.headers["x-total-count"]);
   const total = Number.isFinite(headerTotal) ? headerTotal : response.data.length;
-  return { items: response.data, total };
+  const result = { items: response.data, total };
+  if (requestToken && sessionToken === requestToken && cacheEpoch === requestEpoch) {
+    listCache.set(buildComplaintListCacheKey(query), { value: result, fetchedAt: Date.now() });
+  }
+  return result;
 }
-export async function getComplaintSummary(): Promise<ComplaintSummary> {
-  return (await client.get<ComplaintSummary>("/complaints/summary")).data;
+export async function getComplaintSummary(signal?: AbortSignal): Promise<ComplaintSummary> {
+  const requestToken = sessionToken;
+  const requestEpoch = cacheEpoch;
+  const data = (await client.get<ComplaintSummary>("/complaints/summary", { signal })).data;
+  if (requestToken && sessionToken === requestToken && cacheEpoch === requestEpoch) {
+    summaryCache = { value: data, fetchedAt: Date.now() };
+  }
+  return data;
 }
 export async function transitionComplaint(
   id: number,
   payload: ComplaintTransitionPayload
 ): Promise<ComplaintRead> {
-  return (await client.post<ComplaintRead>(`/complaints/${id}/transitions`, payload)).data;
+  const data = (await client.post<ComplaintRead>(`/complaints/${id}/transitions`, payload)).data;
+  invalidateComplaintCache();
+  return data;
 }
 
 export async function extractFromFile(file: File): Promise<ExtractionResponse> {
@@ -90,11 +162,12 @@ export async function saveComplaint(
 ): Promise<ComplaintRead> {
   const headers = idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
   const { data } = await client.post<ComplaintRead>("/complaints", payload, { headers });
+  invalidateComplaintCache();
   return data;
 }
 
-export async function getComplaint(id: number): Promise<ComplaintRead> {
-  const { data } = await client.get<ComplaintRead>(`/complaints/${id}`);
+export async function getComplaint(id: number, signal?: AbortSignal): Promise<ComplaintRead> {
+  const { data } = await client.get<ComplaintRead>(`/complaints/${id}`, { signal });
   return data;
 }
 
@@ -117,6 +190,7 @@ export async function checkDuplicates(complaintId: number): Promise<DuplicateChe
 
 export async function getRiskAssessment(complaintId: number): Promise<RiskAssessmentResult> {
   const { data } = await client.post<RiskAssessmentResult>(`/complaints/${complaintId}/risk-assessment`);
+  invalidateComplaintCache();
   return data;
 }
 

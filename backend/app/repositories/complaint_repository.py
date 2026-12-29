@@ -10,7 +10,7 @@ from datetime import datetime
 
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.exceptions import ExtractionAlreadyUsedError, InvalidBatchReferenceError, StatusConflictError
 from app.models.ai_extraction import AIExtraction
@@ -147,8 +147,22 @@ class ComplaintRepository:
         self.db.flush()
         return complaint
 
+    @staticmethod
+    def _complaint_load_options():
+        return (
+            joinedload(Complaint.product),
+            joinedload(Complaint.batch),
+            selectinload(Complaint.extractions),
+            selectinload(Complaint.status_events),
+        )
+
     def get_complaint(self, complaint_id: int) -> Complaint | None:
-        return self.db.get(Complaint, complaint_id)
+        stmt = (
+            select(Complaint)
+            .where(Complaint.id == complaint_id)
+            .options(*self._complaint_load_options())
+        )
+        return self.db.execute(stmt).unique().scalar_one_or_none()
 
     @staticmethod
     def _escape_like(term: str) -> str:
@@ -238,8 +252,13 @@ class ComplaintRepository:
         else:
             order_by = (Complaint.created_at.desc(), Complaint.id.desc())
 
-        stmt = base.order_by(*order_by).offset((page - 1) * page_size).limit(page_size)
-        return list(self.db.execute(stmt).scalars().all()), total
+        stmt = (
+            base.options(*self._complaint_load_options())
+            .order_by(*order_by)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        return list(self.db.execute(stmt).unique().scalars().all()), total
 
     def get_complaint_summary(self) -> dict[str, int]:
         row = self.db.execute(
