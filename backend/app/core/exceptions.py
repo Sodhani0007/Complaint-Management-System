@@ -52,3 +52,7 @@ class InvalidStatusTransitionError(Exception):
 
 class StatusConflictError(Exception):
     pass
+
+
+class DocumentParseError(Exception):
+    pass

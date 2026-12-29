@@ -109,9 +109,15 @@ class ExtractionService:
         self.repository.commit()
 
         logger.info(
-            f"Extraction draft stored | id={extraction_id} | input_type={input_type} "
-            f"| source_len={len(raw_input)} | source_sha256={source_sha256[:12]} "
-            f"| confidence={confidence} | requires_manual_review={requires_manual_review}"
+            "extraction_draft_stored | id=%s | input_type=%s | source_len=%d "
+            "| source_sha256=%s | confidence=%.2f | requires_manual_review=%s | review_reason_count=%d",
+            extraction_id,
+            input_type,
+            len(raw_input),
+            source_sha256[:12],
+            confidence,
+            requires_manual_review,
+            len(review_reasons),
         )
 
         return ExtractionResponse(

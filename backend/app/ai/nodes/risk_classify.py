@@ -16,7 +16,7 @@ import re
 
 from pydantic import ValidationError
 
-from app.ai.llm_client import LLMJSONError, call_llm_for_json
+from app.ai.llm_client import LLMError, call_llm_for_json
 from app.ai.prompts.risk_prompt import RISK_SYSTEM_PROMPT, build_risk_user_prompt
 from app.ai.state import ComplaintGraphState
 from app.config import settings
@@ -83,8 +83,9 @@ def classify_risk(state: ComplaintGraphState) -> dict:
         )
         validated = RiskAssessmentOutput.model_validate(raw_result)
         result = validated.model_dump()
-    except (LLMJSONError, ValidationError, TypeError, ValueError) as e:
-        logger.error(f"Risk classification LLM call failed or returned invalid schema: {e}")
+    except (LLMError, ValidationError, TypeError, ValueError) as e:
+        category = e.category if isinstance(e, LLMError) else "invalid_risk_schema"
+        logger.error("risk_classification_fallback | category=%s", category)
         result = {
             "severity": "Major",  # fail toward caution, never toward under-classifying
             "priority": "Medium",

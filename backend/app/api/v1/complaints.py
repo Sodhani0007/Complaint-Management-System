@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_complaint_service, get_extraction_service
 from app.core.exceptions import (
     ComplaintNotFoundError,
+    DocumentParseError,
     ExtractionAccessDeniedError,
     ExtractionAlreadyUsedError,
     ExtractionExpiredError,
@@ -111,6 +112,8 @@ async def extract_complaint(
 
     except UnsupportedFileTypeError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except DocumentParseError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except FileTooLargeError as e:
         raise HTTPException(status_code=413, detail=str(e)) from e
     except NoInputProvidedError as e:
@@ -118,7 +121,7 @@ async def extract_complaint(
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001 -- translate unexpected provider/parser errors at HTTP boundary
-        logger.exception("Unexpected error during extraction")
+        logger.error("extraction_unexpected_error | error_type=%s", type(e).__name__)
         raise HTTPException(status_code=502, detail="AI extraction service unavailable, please try again") from e
 
 

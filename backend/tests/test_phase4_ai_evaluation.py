@@ -232,9 +232,10 @@ def test_live_mode_guardrails_and_call_budget_enforcement(monkeypatch):
 
     assert not issubclass(LLMBudgetExceededError, LLMJSONError)
 
-    # Hidden SDK retries must be disabled only while an evaluation observer is active.
+    # Hidden SDK retries are disabled globally (Phase 5 unified retry controller)
+    # so SDK x app x graph retry loops cannot compound in production or evaluation.
     prod_client = get_llm_client(settings.GROQ_EXTRACTION_MODEL)
-    assert prod_client.max_retries == 2
+    assert prod_client.max_retries == 0
     obs_tok = set_llm_call_observer(CallObserver(remaining_budget=1))
     try:
         eval_client = get_llm_client(settings.GROQ_EXTRACTION_MODEL)

@@ -34,8 +34,10 @@ DEFAULT_REPORTS_DIR = Path(__file__).resolve().parent / "reports"
 class CallObserver:
     """Tracks per-case attempts, raw LLM risk predictions, tokens, and hard call budget."""
 
-    def __init__(self, remaining_budget: int | None):
+    def __init__(self, remaining_budget: int | None, min_interval_seconds: float = 0.0):
         self.remaining_budget = remaining_budget
+        self.min_interval_seconds = max(0.0, float(min_interval_seconds))
+        self.last_call_monotonic: float | None = None
         self.total_calls = 0
         self.reset_case()
 
@@ -57,6 +59,11 @@ class CallObserver:
             raise LLMBudgetExceededError(
                 f"Evaluation provider-call budget ({self.remaining_budget}) exhausted."
             )
+        if self.min_interval_seconds > 0 and self.last_call_monotonic is not None:
+            wait_s = self.min_interval_seconds - (time.monotonic() - self.last_call_monotonic)
+            if wait_s > 0:
+                time.sleep(wait_s)
+        self.last_call_monotonic = time.monotonic()
         self.total_calls += 1
         self.case_calls += 1
         if attempt > 0:
@@ -299,6 +306,7 @@ def run_evaluation(
     max_cases: int | None,
     max_calls: int | None,
     confirm_live: bool,
+    min_interval_seconds: float = 0.0,
 ) -> dict[str, Any]:
     if mode == "live":
         if not confirm_live:
@@ -309,13 +317,18 @@ def run_evaluation(
             raise ValueError("Live mode requires a positive --max-cases bound.")
         if max_calls is None or max_calls <= 0:
             raise ValueError("Live mode requires a positive --max-calls provider-call budget.")
+        if min_interval_seconds < 0:
+            raise ValueError("--min-interval-seconds must be non-negative.")
 
     all_cases, full_sha, heldout_sha = load_dataset(dataset_path)
     selected = all_cases if split == "all" else [c for c in all_cases if c.split == split]
     if max_cases is not None:
         selected = selected[:max_cases]
 
-    observer = CallObserver(remaining_budget=max_calls)
+    observer = CallObserver(
+        remaining_budget=max_calls,
+        min_interval_seconds=min_interval_seconds if mode == "live" else 0.0,
+    )
     results: list[CaseResult] = []
     budget_exhausted = False
     for case in selected:
@@ -364,6 +377,7 @@ def run_evaluation(
         "config": {
             "max_cases": max_cases,
             "max_calls": max_calls,
+            "min_interval_seconds": min_interval_seconds if mode == "live" else 0.0,
             "llm_max_retries": settings.LLM_MAX_RETRIES,
             "temperature": 0.1,
         },
@@ -379,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", choices=("all", "dev", "heldout"), default="all")
     parser.add_argument("--max-cases", type=int, default=None)
     parser.add_argument("--max-calls", type=int, default=None)
+    parser.add_argument("--min-interval-seconds", type=float, default=0.0)
     parser.add_argument("--confirm-live", action="store_true")
     parser.add_argument("--output-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, default=None)
@@ -392,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             max_cases=args.max_cases,
             max_calls=args.max_calls,
             confirm_live=args.confirm_live,
+            min_interval_seconds=args.min_interval_seconds,
         )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     AI_REQUESTS_PER_DAY: int = Field(default=30, ge=0)
     COMPLAINTS_PER_DAY: int = Field(default=100, ge=0)
     MAX_TEXT_LENGTH: int = Field(default=20000, ge=1, le=100000)
+    LOG_FORMAT: str = ""  # "" -> json in production, text otherwise
 
     @model_validator(mode="after")
     def validate_deployment(self):
@@ -50,6 +51,12 @@ class Settings(BaseSettings):
 
     # --- Database ---
     DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/complaints_db"
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=50)
+    DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=50)
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=300, ge=30, le=3600)
+    DB_POOL_TIMEOUT_SECONDS: int = Field(default=10, ge=1, le=60)
+    DB_CONNECT_TIMEOUT_SECONDS: int = Field(default=10, ge=1, le=60)
+    DB_STATEMENT_TIMEOUT_MS: int = Field(default=15000, ge=1000, le=120000)
 
     # --- Groq / LLM ---
     # NOTE: the assignment's originally-specified models (gemma2-9b-it,
@@ -63,11 +70,20 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_EXTRACTION_MODEL: str = "openai/gpt-oss-20b"
     GROQ_REASONING_MODEL: str = "openai/gpt-oss-120b"
-    LLM_MAX_RETRIES: int = 2
-    LLM_TIMEOUT_SECONDS: int = 30
+    LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    LLM_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0.0, le=120.0)
+    LLM_CONNECT_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0.0, le=30.0)
+    LLM_BACKOFF_BASE_SECONDS: float = Field(default=0.5, ge=0.0, le=10.0)
+    LLM_BACKOFF_MAX_SECONDS: float = Field(default=8.0, gt=0.0, le=30.0)
+    LLM_WORKFLOW_MAX_CALLS: int = Field(default=6, ge=1, le=30)
+    LLM_WORKFLOW_DEADLINE_SECONDS: float = Field(default=45.0, gt=0.0, le=300.0)
+    LLM_MAX_CONCURRENT_REQUESTS: int = Field(default=4, ge=1, le=32)
 
     # --- Uploads ---
     MAX_UPLOAD_SIZE_MB: int = 10
+    MAX_PDF_PAGES: int = Field(default=50, ge=1, le=500)
+    MAX_DOCX_UNCOMPRESSED_BYTES: int = Field(default=25 * 1024 * 1024, ge=1024 * 1024)
+    MAX_DOCX_ARCHIVE_ENTRIES: int = Field(default=500, ge=10, le=10000)
     ALLOWED_UPLOAD_EXTENSIONS: tuple[str, ...] = (".pdf", ".docx", ".txt", ".eml")
     UPLOAD_STORAGE_DIR: str = "./uploaded_documents"
 

@@ -72,5 +72,11 @@ def decide_after_validation(state: ComplaintGraphState) -> str:
     retry_count = state.get("retry_count", 0)
 
     if (missing or low_confidence or warnings) and retry_count <= MAX_RETRIES:
+        # Never multiply graph retries on top of an extraction node that has
+        # already exhausted its per-call retry budget or hit a permanent/budget
+        # error. Graph retries are reserved for valid LLM outputs with missing
+        # required fields, low confidence, or schema sanitization warnings.
+        if any(w == "extraction_llm_failure" or w.startswith("extraction_llm_failure:") for w in warnings):
+            return "proceed"
         return "retry"
     return "proceed"
