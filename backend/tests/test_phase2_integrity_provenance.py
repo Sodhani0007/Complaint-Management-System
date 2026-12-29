@@ -19,7 +19,7 @@ from sqlalchemy import create_engine, func, select, text
 from app.ai.nodes.completeness import check_completeness
 from app.config import settings
 from app.core.security import utcnow
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.main import app
 from app.models.ai_extraction import AIExtraction
 from app.models.batch import Batch
@@ -498,6 +498,10 @@ def test_concurrent_identical_idempotent_requests_create_single_record(client):
         assert count == 1
 
 
+@pytest.mark.skipif(
+    engine.dialect.name != "postgresql",
+    reason="Row-level SELECT ... FOR UPDATE serialization for concurrent repeat-batch escalation requires PostgreSQL.",
+)
 def test_concurrent_repeat_batch_escalation_never_leaves_all_low(client):
     def submit_one(idx: int):
         with _new_demo_client() as c:
@@ -548,6 +552,13 @@ def test_concurrent_extraction_draft_reuse_allows_only_one_save(client):
 
     statuses = sorted(r.status_code for r in responses)
     assert statuses == [201, 409, 409, 409]
+    with SessionLocal() as db:
+        saved_count = db.scalar(
+            select(func.count(Complaint.id))
+            .join(Product, Complaint.product_id == Product.id)
+            .where(Product.normalized_name == "concurrent draft med")
+        )
+        assert saved_count == 1
 
 
 # --- 6. Migration 0002 -> 0003 upgrade & legacy compatibility ---

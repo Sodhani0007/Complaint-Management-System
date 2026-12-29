@@ -8,11 +8,11 @@ unit-testable with a mocked repository.
 
 from datetime import datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import InvalidBatchReferenceError
+from app.core.exceptions import ExtractionAlreadyUsedError, InvalidBatchReferenceError
 from app.models.ai_extraction import AIExtraction
 from app.models.batch import Batch
 from app.models.complaint import Complaint, ComplaintStatus, Severity
@@ -190,8 +190,17 @@ class ComplaintRepository:
         return self.db.execute(stmt).scalar_one_or_none()
 
     def attach_extraction_draft(self, draft: AIExtraction, complaint_id: int, consumed_at: datetime) -> None:
-        draft.complaint_id = complaint_id
-        draft.consumed_at = consumed_at
+        result = self.db.execute(
+            update(AIExtraction)
+            .where(
+                AIExtraction.id == draft.id,
+                AIExtraction.complaint_id.is_(None),
+                AIExtraction.consumed_at.is_(None),
+            )
+            .values(complaint_id=complaint_id, consumed_at=consumed_at)
+        )
+        if result.rowcount != 1:
+            raise ExtractionAlreadyUsedError("Extraction draft has already been attached to a complaint")
         self.db.flush()
 
     def commit(self) -> None:
