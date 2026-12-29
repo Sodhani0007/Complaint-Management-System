@@ -1,0 +1,536 @@
+{
+  "cases": [
+    {
+      "budget_exceeded": false,
+      "category": "routine_packaging",
+      "error": null,
+      "final_priority": "Low",
+      "final_severity": "Minor",
+      "id": "dev-001",
+      "input_tokens": 797,
+      "invalid_output_attempts": 0,
+      "latency_ms": 2616.26,
+      "not_attempted": false,
+      "output_tokens": 494,
+      "predicted_fields": {
+        "batch_lot_number": "PCM-2026-01",
+        "complaint_date": "2026-02-14",
+        "complaint_source": "warehouse@northstar-pharma.example",
+        "complaint_type": "Minor scuff marks",
+        "customer_name": "Northstar Clinic",
+        "description": "Minor scuff marks on outer shipping carton; inner blister packs completely intact. No adverse event reported.",
+        "expiry_date": "2028-01-10",
+        "initial_severity": "Minor",
+        "manufacturing_date": "2026-01-10",
+        "priority": "Low",
+        "product_name": "Paracetamol Tablets",
+        "product_strength_grade": "500mg",
+        "quantity_affected": 12.0
+      },
+      "predicted_requires_manual_review": false,
+      "provider_calls": 2,
+      "raw_ai_priority": "Low",
+      "raw_ai_severity": "Minor",
+      "retry_attempts": 0,
+      "rule_only_safety_hit": false,
+      "safety_rule_intervened": false,
+      "split": "dev",
+      "succeeded": true,
+      "total_tokens": 1291
+    },
+    {
+      "budget_exceeded": false,
+      "category": "routine_labeling",
+      "error": null,
+      "final_priority": "Low",
+      "final_severity": "Minor",
+      "id": "dev-002",
+      "input_tokens": 774,
+      "invalid_output_attempts": 0,
+      "latency_ms": 3098.41,
+      "not_attempted": false,
+      "output_tokens": 400,
+      "predicted_fields": {
+        "batch_lot_number": "VD3-101",
+        "complaint_date": "2026-03-01",
+        "complaint_source": "Portal",
+        "complaint_type": "Labeling",
+        "customer_name": "CityCare Pharmacy",
+        "description": "Outer carton barcode slightly smudged on corner; batch and expiry remain fully legible.",
+        "expiry_date": null,
+        "initial_severity": "Minor",
+        "manufacturing_date": null,
+        "priority": "Low",
+        "product_name": "Vitamin D3 Capsules",
+        "product_strength_grade": "1000 IU",
+        "quantity_affected": 5.0
+      },
+      "predicted_requires_manual_review": false,
+      "provider_calls": 2,
+      "raw_ai_priority": "Low",
+      "raw_ai_severity": "Minor",
+      "retry_attempts": 0,
+      "rule_only_safety_hit": false,
+      "safety_rule_intervened": false,
+      "split": "dev",
+      "succeeded": true,
+      "total_tokens": 1174
+    },
+    {
+      "budget_exceeded": false,
+      "category": "quality_defect",
+      "error": null,
+      "final_priority": "Medium",
+      "final_severity": "Major",
+      "id": "dev-003",
+      "input_tokens": 785,
+      "invalid_output_attempts": 0,
+      "latency_ms": 2775.91,
+      "not_attempted": false,
+      "output_tokens": 487,
+      "predicted_fields": {
+        "batch_lot_number": "AMX-442",
+        "complaint_date": "2026-03-04",
+        "complaint_source": "Phone",
+        "complaint_type": "Quality Defect",
+        "customer_name": "MedLine Distributors",
+        "description": "Noticeable color variation (yellowing) across several capsules inside unopened bottles.",
+        "expiry_date": "2027-11-01",
+        "initial_severity": "Major",
+        "manufacturing_date": "2025-11-01",
+        "priority": "Medium",
+        "product_name": "Amoxicillin Capsules",
+        "product_strength_grade": "250mg",
+        "quantity_affected": 40.0
+      },
+      "predicted_requires_manual_review": false,
+      "provider_calls": 2,
+      "raw_ai_priority": "Medium",
+      "raw_ai_severity": "Major",
+      "retry_attempts": 0,
+      "rule_only_safety_hit": false,
+      "safety_rule_intervened": false,
+      "split": "dev",
+      "succeeded": true,
+      "total_tokens": 1272
+    }
+  ],
+  "config": {
+    "llm_max_retries": 2,
+    "max_calls": 15,
+    "max_cases": 3,
+    "temperature": 0.1
+  },
+  "dataset_path": "dataset_v1.jsonl",
+  "dataset_sha256": "22bc9e194ba497adcfa184ac40f5968b9dfb13b9980c1bed744ec1e10b7d2948",
+  "dataset_version": "1.0.0",
+  "disclaimer": "Live evaluation against configured Groq models on synthetic data; not independent pharmaceutical regulatory validation.",
+  "extraction_model": "openai/gpt-oss-20b",
+  "heldout_sha256": "f97dbb978634eae87fd22cbccf540f3dee377fe83c896d2bd0ab1b580210f564",
+  "metrics": {
+    "attempted_failed_cases": 0,
+    "budget_exceeded_cases": 0,
+    "classification": {
+      "priority_final_pipeline": {
+        "accuracy": 1.0,
+        "confusion_matrix": {
+          "High": {
+            "High": 0,
+            "Low": 0,
+            "Medium": 0,
+            "__FAILED__": 0
+          },
+          "Low": {
+            "High": 0,
+            "Low": 2,
+            "Medium": 0,
+            "__FAILED__": 0
+          },
+          "Medium": {
+            "High": 0,
+            "Low": 0,
+            "Medium": 1,
+            "__FAILED__": 0
+          }
+        },
+        "correct": 3,
+        "macro_f1": 1.0,
+        "n": 3,
+        "per_class": {
+          "High": {
+            "f1": null,
+            "fn": 0,
+            "fp": 0,
+            "precision": null,
+            "recall": null,
+            "support": 0,
+            "tp": 0
+          },
+          "Low": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 2,
+            "tp": 2
+          },
+          "Medium": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 1,
+            "tp": 1
+          }
+        }
+      },
+      "priority_raw_ai": {
+        "accuracy": 1.0,
+        "confusion_matrix": {
+          "High": {
+            "High": 0,
+            "Low": 0,
+            "Medium": 0,
+            "__FAILED__": 0
+          },
+          "Low": {
+            "High": 0,
+            "Low": 2,
+            "Medium": 0,
+            "__FAILED__": 0
+          },
+          "Medium": {
+            "High": 0,
+            "Low": 0,
+            "Medium": 1,
+            "__FAILED__": 0
+          }
+        },
+        "correct": 3,
+        "macro_f1": 1.0,
+        "n": 3,
+        "per_class": {
+          "High": {
+            "f1": null,
+            "fn": 0,
+            "fp": 0,
+            "precision": null,
+            "recall": null,
+            "support": 0,
+            "tp": 0
+          },
+          "Low": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 2,
+            "tp": 2
+          },
+          "Medium": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 1,
+            "tp": 1
+          }
+        }
+      },
+      "severity_final_pipeline": {
+        "accuracy": 1.0,
+        "confusion_matrix": {
+          "Critical": {
+            "Critical": 0,
+            "Major": 0,
+            "Minor": 0,
+            "__FAILED__": 0
+          },
+          "Major": {
+            "Critical": 0,
+            "Major": 1,
+            "Minor": 0,
+            "__FAILED__": 0
+          },
+          "Minor": {
+            "Critical": 0,
+            "Major": 0,
+            "Minor": 2,
+            "__FAILED__": 0
+          }
+        },
+        "correct": 3,
+        "macro_f1": 1.0,
+        "n": 3,
+        "per_class": {
+          "Critical": {
+            "f1": null,
+            "fn": 0,
+            "fp": 0,
+            "precision": null,
+            "recall": null,
+            "support": 0,
+            "tp": 0
+          },
+          "Major": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 1,
+            "tp": 1
+          },
+          "Minor": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 2,
+            "tp": 2
+          }
+        }
+      },
+      "severity_raw_ai": {
+        "accuracy": 1.0,
+        "confusion_matrix": {
+          "Critical": {
+            "Critical": 0,
+            "Major": 0,
+            "Minor": 0,
+            "__FAILED__": 0
+          },
+          "Major": {
+            "Critical": 0,
+            "Major": 1,
+            "Minor": 0,
+            "__FAILED__": 0
+          },
+          "Minor": {
+            "Critical": 0,
+            "Major": 0,
+            "Minor": 2,
+            "__FAILED__": 0
+          }
+        },
+        "correct": 3,
+        "macro_f1": 1.0,
+        "n": 3,
+        "per_class": {
+          "Critical": {
+            "f1": null,
+            "fn": 0,
+            "fp": 0,
+            "precision": null,
+            "recall": null,
+            "support": 0,
+            "tp": 0
+          },
+          "Major": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 1,
+            "tp": 1
+          },
+          "Minor": {
+            "f1": 1.0,
+            "fn": 0,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "support": 2,
+            "tp": 2
+          }
+        }
+      }
+    },
+    "extraction": {
+      "aggregate_accuracy": 0.9333,
+      "aggregate_correct": 28,
+      "aggregate_denominator": 30,
+      "hallucinated_count": 0,
+      "hallucinated_denominator": 2,
+      "hallucinated_field_rate": 0.0,
+      "missing_count": 0,
+      "missing_denominator": 28,
+      "missing_field_rate": 0.0,
+      "per_field": {
+        "batch_lot_number": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "complaint_date": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "complaint_source": {
+          "accuracy": 0.6667,
+          "correct": 2,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "complaint_type": {
+          "accuracy": 0.6667,
+          "correct": 2,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "customer_name": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "expiry_date": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": 0.0,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 2,
+          "null_denominator": 1
+        },
+        "manufacturing_date": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": 0.0,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 2,
+          "null_denominator": 1
+        },
+        "product_name": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "product_strength_grade": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        },
+        "quantity_affected": {
+          "accuracy": 1.0,
+          "correct": 3,
+          "hallucinated_count": 0,
+          "hallucinated_rate": null,
+          "missing_count": 0,
+          "missing_rate": 0.0,
+          "n": 3,
+          "non_null_denominator": 3,
+          "null_denominator": 0
+        }
+      }
+    },
+    "failed_cases": 0,
+    "failure_rate": 0.0,
+    "latency_ms": {
+      "max": 3098.41,
+      "mean": 2830.19,
+      "min": 2616.26,
+      "n": 3,
+      "p50": 2775.91,
+      "p95": 3098.41
+    },
+    "manual_review": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "recall": null,
+      "tn": 3,
+      "tp": 0
+    },
+    "not_attempted_budget_cases": 0,
+    "reliability": {
+      "invalid_output_attempts": 0,
+      "invalid_output_rate": 0.0,
+      "retry_attempts": 0,
+      "retry_rate": 0.0,
+      "total_provider_calls": 6
+    },
+    "safety": {
+      "critical_false_negative_ids": [],
+      "critical_false_negatives": 0,
+      "critical_recall": null,
+      "critical_total": 0,
+      "critical_tp": 0,
+      "rule_only_baseline": {
+        "fn": 0,
+        "fp": 0,
+        "note": "Deterministic keyword baseline applies only to safety-escalation detection; no rule-only field extraction baseline exists in this system.",
+        "precision": null,
+        "recall": null,
+        "task": "safety_escalation_detection_only",
+        "tn": 3,
+        "tp": 0
+      },
+      "safety_rule_intervention_rate": 0.0,
+      "safety_rule_interventions": 0
+    },
+    "sample_size": 3,
+    "tokens": {
+      "cases_with_usage_metadata": 3,
+      "input_tokens": 2356,
+      "output_tokens": 1381,
+      "total_tokens": 3737
+    }
+  },
+  "mode": "live",
+  "prompt_version": "extraction-v1/risk-v1",
+  "reasoning_model": "openai/gpt-oss-120b",
+  "run_date_utc": "2026-12-29T18:51:09.192407+00:00",
+  "split": "dev"
+}
