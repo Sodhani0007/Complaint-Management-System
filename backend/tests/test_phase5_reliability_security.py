@@ -281,11 +281,12 @@ def test_sqlalchemy_error_handler_returns_safe_503():
 
 
 def test_build_engine_kwargs_postgres_vs_sqlite():
-    pg = build_engine_kwargs("postgresql+psycopg2://u:p@host/db")
+    pg = build_engine_kwargs("postgresql+psycopg2://u:p@ep-demo-pooler.neon.tech/db")
     assert pg["pool_pre_ping"] is True
     assert pg["pool_size"] == settings.DB_POOL_SIZE
     assert pg["pool_recycle"] == settings.DB_POOL_RECYCLE_SECONDS
-    assert "statement_timeout" in pg["connect_args"]["options"]
+    assert pg["connect_args"]["connect_timeout"] == settings.DB_CONNECT_TIMEOUT_SECONDS
+    assert "options" not in pg["connect_args"]
 
     sq = build_engine_kwargs("sqlite:///:memory:")
     assert sq["pool_pre_ping"] is True

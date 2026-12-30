@@ -82,6 +82,7 @@ Logs automatically strip control characters and redact `Bearer` tokens, `gsk_*` 
 ## 8. Known Infrastructure Limitations
 
 - **Free-tier cold starts:** Render sleeps idle web services; the first request after sleep incurs cold-start latency unrelated to SQL query performance.
+- **Neon pooler startup compatibility:** Do not pass PostgreSQL startup `options` (e.g., `-c statement_timeout=...`) in `connect_args` or `DATABASE_URL` — Neon pooled endpoints (PgBouncer transaction mode) reject them with `OperationalError`. Instead, `backend/app/db/session.py` applies `SET LOCAL statement_timeout` inside each PostgreSQL `Session` outer transaction via `after_begin` (automatically reset on commit/rollback). Raw `engine.connect()` probes (such as `/ready`) rely on client-side `connect_timeout` and `pool_pre_ping`.
 - **Single-worker launcher:** `app.start` runs migrations + seed + `uvicorn` in one process. Multi-replica deployments must move migrations and seeding into a dedicated release job.
 - **In-process concurrency cap:** `LLM_MAX_CONCURRENT_REQUESTS` protects one worker process; multi-replica burst control would require upstream or shared throttling.
 - **Groq on-demand rate limit:** Observed at **10 RPM** during Phase 4 evaluation; bursts across shared demo users can trigger `429` fallbacks to manual review.
