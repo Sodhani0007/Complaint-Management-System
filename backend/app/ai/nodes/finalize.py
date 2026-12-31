@@ -1,20 +1,30 @@
 """
 Node: finalize
 
-Assembles the graph's scattered state pieces into the single JSON shape the
-API layer (and eventually the frontend form) actually consumes. Nothing
-downstream of the graph should need to know about retry_count,
-validation_errors, or other internal bookkeeping fields — this node is the
-boundary that hides that internal state.
+Assembles the graph's state into the single JSON shape consumed by the API layer,
+combining completeness checks, model confidence, schema warnings, risk fallbacks,
+and deterministic ambiguity / prompt-injection review cues.
 """
 
-from app.ai.nodes.validate import MIN_CONFIDENCE_THRESHOLD, REQUIRED_FIELDS, _coerce_confidence
+from app.ai.nodes.validate import (
+    MIN_CONFIDENCE_THRESHOLD,
+    REQUIRED_FIELDS,
+    _coerce_confidence,
+    detect_ambiguity_and_adversarial_cues,
+)
 from app.ai.state import ComplaintGraphState
+
+_CUE_LABELS = {
+    "prompt_injection_detected": "Possible prompt-injection instructions detected in source text",
+    "ambiguous_safety_evidence": "Uncertain or hedged safety wording requires human review",
+    "vague_description": "Complaint description is vague or lacks concrete defect details",
+}
 
 
 def finalize(state: ComplaintGraphState) -> dict:
     fields = state.get("extracted_fields") or {}
     risk = state.get("risk_assessment") or {}
+    raw_input = state.get("raw_input") or ""
     still_missing = [f for f in REQUIRED_FIELDS if not fields.get(f)]
     extraction_confidence = _coerce_confidence(state.get("extraction_confidence"))
     risk_confidence = _coerce_confidence(risk.get("confidence"))
@@ -34,6 +44,8 @@ def finalize(state: ComplaintGraphState) -> dict:
         review_reasons.append(f"Low risk classification confidence ({round(risk_confidence * 100)}%)")
     for warning in extraction_warnings:
         review_reasons.append(f"Extraction warning: {warning}")
+    for cue in detect_ambiguity_and_adversarial_cues(raw_input, fields.get("description")):
+        review_reasons.append(_CUE_LABELS.get(cue, cue))
 
     requires_manual_review = bool(review_reasons)
 

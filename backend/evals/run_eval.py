@@ -271,7 +271,7 @@ def render_markdown_summary(report: dict[str, Any]) -> str:
             f"TP={rb['tp']} FP={rb['fp']} FN={rb['fn']} TN={rb['tn']} |"
         ),
         (
-            f"| Manual Review Flag | P={rev['precision']} / R={rev['recall']} | "
+            f"| Manual Review Flag | P={rev['precision']} / R={rev['recall']} / F1={rev.get('f1')} | "
             f"TP={rev['tp']} FP={rev['fp']} FN={rev['fn']} TN={rev['tn']} |"
         ),
         (
@@ -365,7 +365,6 @@ def run_evaluation(
     return {
         "mode": mode,
         "disclaimer": disclaimer,
-        "dataset_version": DATASET_VERSION,
         "dataset_path": str(dataset_path.name),
         "dataset_sha256": full_sha,
         "heldout_sha256": heldout_sha,
@@ -373,6 +372,11 @@ def run_evaluation(
         "extraction_model": settings.GROQ_EXTRACTION_MODEL if mode == "live" else "offline-fixture",
         "reasoning_model": settings.GROQ_REASONING_MODEL if mode == "live" else "offline-fixture",
         "prompt_version": settings.PROMPT_VERSION,
+        "dataset_version": (
+            "2.1.0"
+            if dataset_path.name == "dataset_v2_1.jsonl"
+            else ("2.0.0" if dataset_path.name == "dataset_v2.jsonl" else DATASET_VERSION)
+        ),
         "run_date_utc": datetime.now(timezone.utc).isoformat() if mode == "live" else "offline-deterministic",
         "config": {
             "max_cases": max_cases,

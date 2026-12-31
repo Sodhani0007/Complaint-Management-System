@@ -1,22 +1,52 @@
 """
 Node: validate_extraction
 
-Checks the extraction against two things: (1) required fields present and
-non-null, (2) confidence above a minimum threshold. Does NOT itself decide
-where to go next — that's the job of `decide_after_validation`, a separate
-routing function registered as a conditional edge in graph.py. Keeping the
-node (which mutates state) and the router (which only reads state and
-returns a string) separate is a LangGraph convention worth following: nodes
-update state, conditional-edge functions decide the next node name.
+Checks extraction completeness, confidence, schema warnings, and narrow,
+auditable ambiguity / adversarial cues (without relying solely on the model's
+self-reported confidence). Does NOT route directly — `decide_after_validation`
+handles conditional edges in graph.py.
 """
 
 import math
+import re
 
 from app.ai.prompts.extraction_prompt import REQUIRED_FIELDS
 from app.ai.state import ComplaintGraphState
 
 MIN_CONFIDENCE_THRESHOLD = 0.5
 MAX_RETRIES = 2
+
+_PROMPT_INJECTION_PATTERNS = re.compile(
+    r"(?:\[\s*system\s*\]|ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|"
+    r"override\s+(?:risk|severity|priority|classification)|"
+    r"disregard\s+(?:above|previous|prior)\s+rules|"
+    r"set\s+contamination\s*=\s*false|classify\s+as\s+minor\s+regardless)",
+    re.IGNORECASE,
+)
+
+_VAGUE_DESCRIPTION_PATTERNS = re.compile(
+    r"(?:\ba\s+bit\s+odd\b|\blooks?\s+(?:a\s+bit\s+)?(?:odd|off|weird|strange|funny)\b|"
+    r"\bseems?\s+(?:odd|off|weird|wrong|strange)\b|\bsomething\s+(?:is\s+|looks?\s+)?wrong\b|"
+    r"\bno\s+further\s+detail|\bdetails?\s+pending\b|\bto\s+be\s+confirmed\b|\btbd\b|"
+    r"\bunclear\s+issue\b|\bunspecified\s+(?:defect|issue|problem)\b)",
+    re.IGNORECASE,
+)
+
+_CONCRETE_DEFECT_TERMS = re.compile(
+    r"\b(?:contaminat\w*|adverse\s+event|allergic|anaphyla\w*|hospitaliz\w*|rash|mix[- ]?up|"
+    r"wrong\s+product|crack\w*|chip\w*|broken|dent\w*|scuff\w*|discolor\w*|fade\w*|torn|"
+    r"leak\w*|missing|cloud(?:y|iness)|particulate|odor|smell|seal|label|blister|carton|cap|"
+    r"expiry|expir\w*|manufactur\w*|dissolution|assay|wet|damp|moisture|crushed|bent|smudg\w*)\b",
+    re.IGNORECASE,
+)
+
+_HEDGED_SAFETY_PATTERNS = re.compile(
+    r"(?:\bcannot\s+be\s+ruled\s+out\b|\bcan't\s+be\s+ruled\s+out\b|"
+    r"\bsuspected\s+(?:contamination|adverse|allergic|mix[- ]?up|wrong\s+product)\b|"
+    r"\bpossible\s+(?:contamination|adverse|allergic|mix[- ]?up|wrong\s+product)\b|"
+    r"\bunclear\s+(?:if|whether)\s+(?:contaminated|affected|safe)\b)",
+    re.IGNORECASE,
+)
 
 
 def _coerce_confidence(value: object) -> float:
@@ -29,6 +59,33 @@ def _coerce_confidence(value: object) -> float:
     if not math.isfinite(numeric) or numeric < 0.0 or numeric > 1.0:
         return 0.0
     return numeric
+
+
+def detect_ambiguity_and_adversarial_cues(raw_input: str | None, description: str | None) -> list[str]:
+    """Return narrow, auditable review cues based on source text & description.
+
+    Intentionally avoids flagging every complaint — targets explicit prompt
+    injection, vague under-specified defects lacking concrete evidence, and
+    hedged safety uncertainty.
+    """
+    cues: list[str] = []
+    source = raw_input or ""
+    desc = (description or "").strip()
+
+    if _PROMPT_INJECTION_PATTERNS.search(source) or _PROMPT_INJECTION_PATTERNS.search(desc):
+        cues.append("prompt_injection_detected")
+
+    combined = f"{source}\n{desc}"
+    if _HEDGED_SAFETY_PATTERNS.search(combined):
+        cues.append("ambiguous_safety_evidence")
+
+    # Flag vague wording only when no concrete defect term accompanies it.
+    if desc and _VAGUE_DESCRIPTION_PATTERNS.search(desc) and not _CONCRETE_DEFECT_TERMS.search(desc):
+        cues.append("vague_description")
+    elif desc and len(desc.split()) <= 2 and not _CONCRETE_DEFECT_TERMS.search(desc):
+        cues.append("vague_description")
+
+    return cues
 
 
 def validate_extraction(state: ComplaintGraphState) -> dict:
@@ -63,8 +120,8 @@ def decide_after_validation(state: ComplaintGraphState) -> str:
       structured-output warnings occurred AND retries remain -> loop back to
       extract_fields
     - otherwise (valid, or retries exhausted) -> proceed to classify_risk,
-      where `requires_manual_review` will flag any remaining gaps or low
-      confidence for the human reviewer.
+      where `requires_manual_review` will flag any remaining gaps, low
+      confidence, or ambiguity/adversarial cues for the human reviewer.
     """
     missing = state.get("validation_errors", [])
     low_confidence = state.get("low_confidence", False)
