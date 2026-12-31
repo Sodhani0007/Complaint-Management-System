@@ -5,7 +5,7 @@ It supersedes the earlier alternatives below, including their migration and API 
 
 This project has three deployable pieces — frontend (static build), backend (FastAPI), and a
 database — plus the AI layer, which runs in-process inside the backend rather than as a separate
-service (see `docs/architecture.md` Step 3).
+service (see `docs/ARCHITECTURE.md` and the original design in `docs/ARCHITECTURE_INITIAL_DESIGN.md` Step 3).
 
 ## Option A — Docker (all-in-one, recommended for a demo)
 
