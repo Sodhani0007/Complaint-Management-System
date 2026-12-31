@@ -9,6 +9,7 @@ handles conditional edges in graph.py.
 
 import math
 import re
+from datetime import date
 
 from app.ai.prompts.extraction_prompt import REQUIRED_FIELDS
 from app.ai.state import ComplaintGraphState
@@ -59,6 +60,33 @@ def _coerce_confidence(value: object) -> float:
     if not math.isfinite(numeric) or numeric < 0.0 or numeric > 1.0:
         return 0.0
     return numeric
+
+
+_ISO_DATE_CANDIDATE = re.compile(r"(?<![A-Za-z0-9-])(\d{4}-\d{2}-\d{2})(?![A-Za-z0-9-])")
+
+
+def detect_invalid_iso_source_dates(raw_input: str | None) -> list[str]:
+    """Return unique impossible calendar dates written explicitly in ISO YYYY-MM-DD.
+
+    Deliberately restricted to standalone ISO-shaped tokens (year 1900..2200) so
+    ambiguous numeric formats (e.g., 03/04/2026), missing dates, and hyphenated
+    lot identifiers (e.g., LOT-2026-13-40) are never flagged falsely.
+    """
+    if not raw_input:
+        return []
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for match in _ISO_DATE_CANDIDATE.finditer(raw_input):
+        token = match.group(1)
+        year = int(token[:4])
+        if year < 1900 or year > 2200 or token in seen:
+            continue
+        seen.add(token)
+        try:
+            date.fromisoformat(token)
+        except ValueError:
+            invalid.append(token)
+    return invalid
 
 
 def detect_ambiguity_and_adversarial_cues(raw_input: str | None, description: str | None) -> list[str]:

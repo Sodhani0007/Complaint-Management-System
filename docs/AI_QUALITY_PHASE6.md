@@ -131,3 +131,15 @@ Artifacts: `backend/evals/reports/v2_1_baseline_3dc427e.{json,md}`, `v2_1_candid
 - **`Major -> Minor` severity under-classification (`8` vs. `7`):** `016`, `022` (flagged ambiguity), `024`, `029`, `051`, `053`, `055`, `060`. Zero `Critical` false negatives (`13/13` recall).
 - **Synthetic dataset bias & no domain sign-off:** Single-author synthetic benchmark (`n=60` held-out), structural similarity remains among the 40 structured template cases, and `Issue:`/`Type:` prefix structure still exists across non-diversified items. No independent pharmaceutical QA/pharmacovigilance validation was performed.
 - **Prompt-injection scope:** Tests verify structured triage/extraction resilience, not general LLM jailbreak immunity.
+
+---
+
+### 7. Separate Post-Evaluation Validation Correction (After Commit `4ed4cea`)
+
+> **Attribution:** All live metrics in Section 5 were measured against **pre-fix commit `4ed4cea`** (`v2_1_candidate_phase6_retry.{json,md}`). No new live evaluation was executed after the validation correction below.
+
+- **Confirmed issue:** Because `extraction-v2` instructs the model to emit `null` for impossible calendar dates, the downstream `validate_extracted_payload` validator never saw the bad string and emitted no `invalid_date:*` warning (observed on `v2-hold-050` and `v2-hold-051`).
+- **Narrow deterministic fix (separate commit):**
+  - Added `detect_invalid_iso_source_dates()` in `backend/app/ai/nodes/validate.py` checking standalone ISO `YYYY-MM-DD` tokens (years `1900..2200`, excluding hyphenated lot identifiers like `LOT-2026-13-40` and ambiguous slash formats like `03/04/2026`).
+  - Updated `backend/app/ai/nodes/finalize.py` to append an explicit invalid-date review reason when such a token exists and `extraction_warnings` does not already contain `invalid_date:*`.
+- **Verification:** Verified offline via independent synthetic regression fixtures in `backend/tests/test_phase6_invalid_date_review.py` (no changes to prompts, schemas, safety rules, provenance, APIs, or frozen datasets).

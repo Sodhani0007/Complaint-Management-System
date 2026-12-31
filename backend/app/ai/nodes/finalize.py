@@ -11,6 +11,7 @@ from app.ai.nodes.validate import (
     REQUIRED_FIELDS,
     _coerce_confidence,
     detect_ambiguity_and_adversarial_cues,
+    detect_invalid_iso_source_dates,
 )
 from app.ai.state import ComplaintGraphState
 
@@ -46,6 +47,12 @@ def finalize(state: ComplaintGraphState) -> dict:
         review_reasons.append(f"Extraction warning: {warning}")
     for cue in detect_ambiguity_and_adversarial_cues(raw_input, fields.get("description")):
         review_reasons.append(_CUE_LABELS.get(cue, cue))
+    if not any(w.startswith("invalid_date:") for w in extraction_warnings):
+        invalid_source_dates = detect_invalid_iso_source_dates(raw_input)
+        if invalid_source_dates:
+            review_reasons.append(
+                f"Invalid calendar date explicitly present in source text: {', '.join(invalid_source_dates)}"
+            )
 
     requires_manual_review = bool(review_reasons)
 
