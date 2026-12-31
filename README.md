@@ -1,225 +1,154 @@
-# AI-Powered Customer Complaint Management System
+# AI Complaint Management System
 
-## Free demo milestone
+A full-stack pharmaceutical-style complaint intake, triage, and lifecycle management application built with **React**, **TypeScript**, **FastAPI**, **PostgreSQL**, **SQLAlchemy**, **Alembic**, and **LangGraph** (Groq).
 
-Includes expiring sessions, owner login, synthetic sample mode, a saved-complaint
-inbox, persistent usage caps, Alembic migrations, and a Render Blueprint with a
-separately provisioned Neon database.
+Unstructured complaint reports (`.pdf`, `.docx`, `.eml`, `.txt`, or pasted text) are parsed into structured fields, assessed for severity and priority, checked by deterministic safety rules, reviewed by a human operator, and persisted with server-owned AI provenance, repeat-batch escalation, idempotency protection, and an auditable workflow lifecycle.
 
-**[Open the live demo](https://complaints-demo.onrender.com/)** and choose **Enter demo**.
-The free API may take a little time to wake after inactivity. Use synthetic data only.
-See the [deployment guide](docs/FREE_DEMO_DEPLOYMENT.md) for setup and verification.
+- **Live Demo:** https://complaints-demo.onrender.com/ *(shared synthetic sandbox; free-tier cold starts take ~30–60s)*
+- **API:** https://complaints-api-jxuj.onrender.com (`/health`, `/ready`, `/docs`)
+- **Repository:** https://github.com/Sodhani0007/Complaint-Management-System
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Engineering Decisions](docs/ENGINEERING_DECISIONS.md) · [Final Audit](docs/FINAL_TECHNICAL_AUDIT.md) · [Operations Runbook](docs/OPERATIONS_RUNBOOK.md) · [AI Evaluation (v1)](docs/AI_EVALUATION.md) · [AI Quality (Phase 6)](docs/AI_QUALITY_PHASE6.md) · [Interview Guide](docs/INTERVIEW_GUIDE.md)
 
-All demo users share synthetic records. Organization isolation, investigation
-workflow, durable jobs, and server-side extraction provenance remain planned work.
+> **Important Scope Notice:** This is an engineering portfolio application using **synthetic data only**. It is **not** a validated clinical, pharmacovigilance, or GxP/21 CFR Part 11 regulatory system.
 
-![Demo landing page](docs/images/demo-desktop.png)
+![Complaint Desk landing page](docs/images/demo-desktop.png)
 
-AI-assisted intake and triage for pharmaceutical quality-assurance complaints. Upload or paste a
-complaint document; a LangGraph-orchestrated pipeline extracts structured fields and an initial
-risk assessment into an editable review form — human-in-the-loop by design, never auto-saved
-without review.
+<details>
+<summary><strong>More screenshots</strong> (synthetic local capture: intake, inbox, detail modal, mobile, and isolated admin lifecycle)</summary>
 
+| Intake & Synthetic Sample Review | Saved Complaints Dashboard & Filters |
+| :---: | :---: |
+| ![Intake and review form](docs/images/demo-intake.png) | ![Saved complaints inbox with KPIs and filters](docs/images/demo-inbox.png) |
 
-## Features
+| Accessible Detail Modal (Demo Read-Only) | Mobile Responsive Modal (`390×844`) |
+| :---: | :---: |
+| ![Complaint detail modal](docs/images/demo-detail-modal.png) | ![Mobile complaint detail modal](docs/images/demo-modal-mobile.png) |
 
-- **AI Complaint Intake Assistant** — drag-and-drop or paste a complaint email/document (PDF,
-  DOCX, TXT, EML); a LangGraph pipeline extracts structured fields automatically
-- **Human-in-the-loop review** — every AI-populated field is editable before saving; nothing is
-  persisted without confirmation
-- **AI Copilot Risk Assessment** — severity/priority classification with a visible confidence
-  score and plain-language reasoning, plus a deterministic safety-net rule for safety-critical
-  keywords
-- **Batch-aware priority escalation** — a second complaint on a batch that already has one on
-  file automatically escalates priority
-- **Save-time extraction snapshot** — an optional client-supplied AI snapshot is saved
-  atomically with the complaint; this is not a record of every extraction attempt
+**Admin Lifecycle Controls & Immutable Status History** *(captured in an isolated local environment with `DEMO_MODE=false`; public demo remains read-only for workflow transitions)*:
 
-## Architecture
+![Admin lifecycle controls and audit timeline](docs/images/admin-lifecycle-modal.png)
+
+</details>
+
+---
+
+## Key Capabilities
+
+- **Document & Text Intake:** Parses `.pdf`, `.docx`, `.eml`, and `.txt` in memory with bounded streaming reads, encrypted-PDF rejection, page/text caps, and DOCX zip-bomb checks (`pypdf`, `python-docx`).
+- **AI Extraction & Risk Pipeline (LangGraph + Groq):** `extract_fields → validate_extraction → (bounded retry) → classify_risk → finalize` with strict Pydantic output validation, split timeouts, `Retry-After`-aware backoff, workflow-wide call budget (`6` calls) and deadline (`45s`), and an in-process concurrency semaphore (`4`).
+- **Deterministic Safety Net & Human-in-the-Loop:** Keyword-based safety escalation with conservative negation handling runs inside the graph **and** again at the database persistence boundary against both server-stored original source text and final reviewer-edited descriptions. Low confidence, schema warnings, hedged safety wording, prompt-injection cues, vague descriptions, and explicitly supplied invalid ISO calendar dates trigger explicit manual-review flags.
+- **Server-Owned AI Provenance:** `/api/v1/complaints/extract` stores drafts (`AIExtraction`) bound to the authenticated actor and session token hash. Saving a complaint atomically consumes the draft via conditional `UPDATE`, preventing client spoofing, expired references, cross-session reuse, and double-attachment.
+- **Data Integrity & Concurrency:** Normalized product identity (`uq_product_normalized_identity`), batch conflict protection (`uq_product_lot`), PostgreSQL `FOR UPDATE` row locking for repeat-batch priority escalation, and `Idempotency-Key` request fingerprinting (`uq_complaint_idempotency`).
+- **Complaint Lifecycle & Audit History:** Admin-enforced state machine (`Pending Triage → Under Investigation → Resolved → Closed`, with justified reopening), optimistic `version` locking (`409 Conflict`), and atomic `complaint_status_events` audit trail. Shared demo accounts are read-only for saved complaint lifecycle transitions.
+- **Searchable Inbox & Accessible Modal:** Server-side search, severity/priority/status filters, sorting, pagination (`X-Total-Count`), and SQL-aggregated `/api/v1/complaints/summary` KPIs. `ComplaintDetailModal` opens immediately from loaded list data, syncs in the background without overwriting unsaved notes, traps keyboard focus, closes on `Escape`, and restores focus.
+- **Observability & Hardening:** Single-line JSON structured logs in production with secret/URL redaction, `X-Request-ID` correlation, security headers (`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`), PBKDF2-SHA256 passwords (`600k` iterations), hashed opaque bearer sessions, and Neon PgBouncer-compatible `SET LOCAL statement_timeout`.
+
+---
+
+## System Overview
 
 ```mermaid
 flowchart LR
-    User([User]) -->|upload / paste| FE[React + Redux Frontend]
-    FE -->|REST/JSON| API[FastAPI Backend]
-    API --> Graph[LangGraph Pipeline]
-    Graph -->|extract / classify| Groq[Groq LLMs<br/>openai/gpt-oss-20b / openai/gpt-oss-120b]
-    API --> DB[(PostgreSQL / MySQL)]
-    API --> Files[Uploaded Documents]
-
-    subgraph Graph Detail
-        direction TB
-        Extract[extract_fields] --> Validate[validate_extraction]
-        Validate -->|retry, missing fields| Extract
-        Validate -->|proceed| Risk[classify_risk]
-        Risk --> Final[finalize]
-    end
+    U[Browser / User] --> FE["React 18 + Redux Toolkit<br/>TypeScript + Vite 6"]
+    FE -- "HTTPS REST + Bearer + X-Request-ID" --> API["FastAPI Backend<br/>Auth / Security / Logging"]
+    API --> SVC["Services & Repositories<br/>SQLAlchemy 2.0 + Alembic 0004"]
+    SVC --> DB[("Neon PostgreSQL 16")]
+    API --> LG["LangGraph Pipeline<br/>Extract / Validate / Risk / Finalize"]
+    LG --> LLM["Groq API<br/>gpt-oss-20b / gpt-oss-120b"]
+    LG --> RULES["Deterministic Safety &<br/>Review-Cue Rules"]
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) for the full design writeup — database schema,
-API contracts, LangGraph node/edge design, prompts, and UI direction.
+Full diagrams (AI workflow state machine and 9-table database ER diagram) are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## Technology Stack
+---
 
-| Layer | Technology |
-|---|---|
-| Frontend | React 18, Redux Toolkit, TypeScript, Vite |
-| Backend | FastAPI, SQLAlchemy, Pydantic |
-| AI Orchestration | LangGraph, LangChain |
-| LLM Provider | Groq (`openai/gpt-oss-20b`, `openai/gpt-oss-120b` — see note below) |
-| Database | PostgreSQL (or MySQL) |
-| Deployment | Docker, Docker Compose |
+## Tech Stack
 
-> **Note on model choice:** the assignment originally specified `gemma2-9b-it` and
-> `llama-3.3-70b-versatile`. Groq deprecated `gemma2-9b-it` on 10/08/2025 and is deprecating
-> `llama-3.3-70b-versatile` on 08/16/2026, so the codebase now defaults to their currently
-> recommended, non-deprecated replacements (`openai/gpt-oss-20b` and `openai/gpt-oss-120b`).
-> Worth mentioning proactively if asked about the tech stack in an interview — see
-> `console.groq.com/docs/deprecations` for the current state if this changes again.
+| Layer | Stack |
+| --- | --- |
+| Frontend | React 18, TypeScript 5.5, Redux Toolkit 2, Axios, Vite 6 |
+| Backend | FastAPI 0.142, Starlette 1.7, Pydantic v2, SQLAlchemy 2.0, Alembic 1.13, Python 3.12 |
+| AI / Orchestration | LangGraph 1.2, `langchain-groq` (`openai/gpt-oss-20b` extraction, `openai/gpt-oss-120b` reasoning) |
+| Database | PostgreSQL 16 (Neon serverless in prod; SQLite supported for local tests) |
+| Document Parsing | `pypdf` 7.4, `python-docx` 1.1, Python stdlib `email` |
+| Hosting & CI/CD | Render (static site + Python web service), GitHub Actions (6 checks) |
 
+---
 
-## Project Structure
+## Measured AI Evaluation Results (Phase 6)
 
-```
-complaint-management-system/
-├── .github/workflows/       # CI: lint, backend tests, frontend build/tests
-├── backend/                 # FastAPI + LangGraph
-│   └── app/
-│       ├── ai/               # LangGraph state, nodes, prompts, graph wiring
-│       ├── api/               # HTTP routers, dependency injection
-│       ├── core/               # logging, exceptions
-│       ├── db/                   # engine, session
-│       ├── models/                 # SQLAlchemy ORM
-│       ├── repositories/             # DB query layer
-│       ├── schemas/                    # Pydantic contracts
-│       └── services/                     # business logic
-├── frontend/                # React + Redux + Vite
-│   └── src/
-│       ├── api/               # backend client
-│       ├── components/          # ComplaintForm, AIAssistantPanel, common/
-│       ├── hooks/                 # typed Redux hooks
-│       ├── pages/                   # ComplaintIntakePage
-│       ├── store/                     # Redux slices
-│       └── types/                       # shared TS types
-├── docs/                     # architecture, deployment, git workflow docs
-├── sample_data/              # fabricated complaint documents for demos
-├── docker-compose.yml
-└── README.md
-```
+Evaluated on a frozen, version-controlled **60-case synthetic held-out benchmark** (`backend/evals/dataset_v2_1.jsonl`, `v2.1.0`, `heldout_sha256: 31544dbadec1...`) comparing clean baseline commit `3dc427e` (`extraction-v1/risk-v1`) against Phase 6 candidate commit `4ed4cea` (`extraction-v2/risk-v2`), identical models (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`, `temperature=0.1`), and `6.5s` pacing.
 
-## Installation
+| Metric | Baseline (`v1`) | Candidate (`v2`, `4ed4cea`) | Change |
+| --- | ---: | ---: | ---: |
+| **Field-level extraction accuracy** | 567 / 600 (94.50%) | **588 / 600 (98.00%)** | +3.50 pp |
+| **Hallucinated fields (null GT only)** | 8 / 144 (5.56%) | **0 / 144 (0.00%)** | -5.56 pp |
+| Missing fields (non-null GT) | 7 / 456 (1.54%) | 11 / 456 (2.41%) | +0.87 pp |
+| Exact extraction (freeform, `n=20`) | 4 / 20 (20.0%) | **11 / 20 (55.0%)** | +35.0 pp |
+| **Severity accuracy / Macro F1 (final)** | 49 / 60 (81.67%) / 0.8233 | **50 / 60 (83.33%) / 0.8443** | +1.66 pp |
+| **Priority accuracy / Macro F1 (final)** | 37 / 60 (61.67%) / 0.6161 | **51 / 60 (85.00%) / 0.8492** | +23.33 pp |
+| **Critical safety recall** | **13 / 13 (100%)** | **13 / 13 (100%)** | 0 FN |
+| **Manual-review P / R / F1** | 1.00 / 0.5333 / 0.6957 | **1.00 / 0.8000 / 0.8889** | +0.1932 F1 |
+| Total tokens (60 cases) | 95,594 | 153,213 | +60.3% |
+| Evaluation latency p50 | 13,097 ms | 13,060 ms | -0.3% |
 
-### Prerequisites
-- Docker + Docker Compose (recommended), **or** Python 3.12+ and Node 20+ for local dev
-- A [Groq API key](https://console.groq.com)
+**Qualifications:**
+- `98%` is **field-level accuracy on this 60-case synthetic held-out set** (not document-level accuracy or real-world clinical accuracy). `0/144` hallucinations covers null-ground-truth comparisons on this synthetic dataset only, **not** universal hallucination prevention.
+- A subsequent deterministic fix for explicitly supplied invalid ISO source dates (`38a84c7`) was verified **offline only** and is not reflected in the `4ed4cea` live benchmark numbers above.
+- An earlier candidate run hit Groq's 100 RPD free-tier quota; those raw artifacts remain preserved alongside the clean retry (`v2_1_candidate_phase6_retry.{json,md}`). Full methodology, confusion matrices, McNemar tests, and Wilson 95% CIs are in [`docs/AI_QUALITY_PHASE6.md`](docs/AI_QUALITY_PHASE6.md).
 
-### Backend Setup
+---
+
+## Verification & CI Status
+
+GitHub Actions (run [`52926543961`](https://github.com/Sodhani0007/Complaint-Management-System/actions/runs/52926543961) on `main` @ `15256c8`) passes all **6 checks**:
+
+- **Python Lint:** `ruff check app evals` — passing
+- **Backend Tests (PostgreSQL 16):** `149 passed, 0 failed, 0 skipped` (includes Alembic `0002 → 0003 → 0004` migrations & real concurrent transactions)
+- **Backend Tests (SQLite):** `147 passed, 0 failed, 2 intentional PG-only skips` — **`94%` statement coverage** measured locally (`1,989` stmts, `125` missed)
+- **Dependency Audits:** `npm audit --omit=dev --audit-level=high` (`0` vulnerabilities); `pip-audit` passing with 4 documented unfixed upstream `orjson==3.13.0` advisories ignored (`PYSEC-2026-4403..4406`)
+- **Frontend Build & Type Check:** `tsc -b` & Vite `6.4.6` production build clean
+- **Browser Smoke Test:** Playwright Chromium (`2 passed`)
+
+---
+
+## Local Quickstart
+
 ```bash
+# Backend (Python 3.12+)
 cd backend
-python -m venv venv && source venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env   # fill in GROQ_API_KEY and DATABASE_URL
-python -m app.start
+cp .env.example .env       # Set DATABASE_URL (PostgreSQL or sqlite:///./dev.db) and optional GROQ_API_KEY
+python -m app.start        # Runs Alembic upgrade head, idempotent seed, then Uvicorn on :8000
+
+# Frontend (Node 22+)
+cd ../frontend
+npm ci
+npm run dev                # http://localhost:5173
 ```
 
-### Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### Environment Variables
-
-See [`backend/.env.example`](backend/.env.example) for the full list. Key variables:
-
-| Variable | Description |
-|---|---|
-| `GROQ_API_KEY` | Your Groq API key (required) |
-| `DATABASE_URL` | SQLAlchemy connection string (Postgres or MySQL) |
-| `GROQ_EXTRACTION_MODEL` | Defaults to `openai/gpt-oss-20b` (Groq deprecated the assignment-specified gemma2-9b-it on 10/08/2025) |
-| `GROQ_REASONING_MODEL` | Defaults to `openai/gpt-oss-120b` (Groq is deprecating llama-3.3-70b-versatile on 08/16/2026) |
-
-## Running Locally (Docker)
+Run tests without external API keys:
 
 ```bash
-echo "GROQ_API_KEY=your_key_here" > .env
-docker compose up --build
+cd backend && ruff check app evals && pytest tests/ -q
+cd frontend && npx tsc -b && npm run build
 ```
-- Frontend: http://localhost
-- API docs (Swagger): http://localhost:8000/docs
 
-## Database Setup
+Without `GROQ_API_KEY`, the **Load synthetic sample** and manual complaint intake flows work end-to-end. For an isolated local admin account to exercise complaint lifecycle transitions, set `DEMO_MODE=false`, `ADMIN_EMAIL`, and a 16+ char `ADMIN_PASSWORD` in `backend/.env`.
 
-Schema changes use Alembic. `python -m app.start` migrates and seeds the demo before
-serving traffic. For an existing database, follow the baseline instructions in
-[Free demo deployment](docs/FREE_DEMO_DEPLOYMENT.md) before starting the new version.
+---
 
-## Running AI Services
+## Demo Constraints & Known Limitations
 
-The LangGraph pipeline runs in-process inside the FastAPI backend — there's no separate AI
-microservice to stand up. It's invoked automatically whenever `/api/v1/complaints/extract` is
-called. See [`docs/architecture.md`](docs/architecture.md) for the node/edge design and prompts.
+- **Public Demo Isolation:** The live demo runs with `DEMO_MODE=true` against a dedicated synthetic-only Neon database with no admin account. `is_demo_environment_isolated()` blocks demo tokens in production if any non-demo user exists or `ADMIN_EMAIL` is set.
+- **Shared Quotas & Read-Only Lifecycle:** Daily demo limits (`30` AI calls, `100` complaint saves) are global across visitors to protect free-tier resources, and `demo` sessions cannot execute lifecycle status transitions (`403 Forbidden`).
+- **In-Memory Sessions:** Auth tokens live only in React memory to avoid `localStorage` XSS exposure and cross-origin cookie issues; refreshing the page signs you out.
+- **Not Production-Ready for Regulated Pharma Use:** No multi-tenant `organization_id` isolation, no password reset/MFA, no malware scanning or durable object storage for uploaded files (the `complaint_documents` table exists in schema but is currently unused), in-process-only LLM concurrency limits, `difflib`-based duplicate heuristic (top 20 same-product records), and no independent QA/regulatory validation.
 
-
-## API Documentation
-
-Interactive Swagger docs are auto-generated by FastAPI at `/docs` when the backend is running.
-Endpoint summary:
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `POST` | `/api/v1/complaints/extract` | Run AI extraction on an uploaded file or pasted text |
-| `POST` | `/api/v1/complaints` | Save a reviewed/confirmed complaint |
-| `GET` | `/api/v1/complaints/{id}` | Fetch a single complaint |
-| `GET` | `/api/v1/complaints` | List/filter complaints |
-| `POST` | `/api/v1/complaints/{id}/completeness-check` | Check whether a saved complaint has all required fields |
-| `POST` | `/api/v1/complaints/{id}/summary` | Generate a QA-oriented complaint summary |
-| `POST` | `/api/v1/complaints/{id}/duplicate-check` | Find possible duplicate complaints on the same product |
-| `GET` | `/health` | Health check |
-
-Full request/response schemas are in [`docs/architecture.md`](docs/architecture.md#step-5--api-design).
-
-## AI Bonus Features
-
-Three of the assignment's six optional bonus features are implemented, on top of the required AI
-Risk Classification — which itself was **improved** (per the assignment's Phase 12 instruction to
-improve rather than duplicate) with a dedicated on-demand re-assessment endpoint. All four are
-on-demand: they run after a complaint is saved, triggered from the **AI Insights** panel that
-appears below the form once you save a complaint, not automatically as part of intake.
-
-| Feature | How it works | Why this approach |
-|---|---|---|
-| **Completeness Checker** | Deterministic required-fields check, plus an optional LLM pass for qualitative warnings (e.g. "description looks thin for a Critical complaint") | The core is/isn't-complete answer is correctness-critical — a rule-based check is 100% reliable where an LLM guess wouldn't be. The optional LLM pass degrades gracefully to "no warnings" on any failure rather than blocking the result |
-| **Complaint Summary** | Single LLM call (same `call_llm_for_json` pattern as extraction/risk classification), explicitly instructed to return `"insufficient_information"` rather than fabricate | Genuinely benefits from LLM prose generation, unlike completeness |
-| **Duplicate Complaint Detection** | Queries other complaints on the same product, scores description similarity with `difflib.SequenceMatcher`, boosts the score if it's also the same batch | Deliberately not embeddings-based — a free, deterministic similarity score is good enough at this data scale; see the trade-off note in `complaint_service.check_duplicates` for when embeddings would be worth the added infrastructure |
-| **Risk Assessment (re-run)** | Re-invokes the same `classify_risk` node used at intake, against the complaint's *current* saved data — useful if the description was edited after initial extraction. Returns reasoning and a `business_rule_applied` flag the original intake response never persisted | "Improve, don't duplicate" — same node, same safety-keyword escalation rule (verified by test to override the LLM even when the model itself gets it wrong), new on-demand retrieval path |
-
-**Not yet implemented** (designed in `docs/architecture.md` Step 12, same extension pattern as
-the four above would apply): Root Cause Recommendation, CAPA Recommendation.
-
-## Deployment
-
-See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for platform-specific guides (Vercel, Render,
-Railway, and Docker).
-
-## Future Improvements
-
-- Implement remaining bonus AI features (Root Cause Recommendation, CAPA Recommendation) —
-  designed in `docs/architecture.md` Step 12, not yet built
-- Replace `create_all` with Alembic migrations
-- Add authentication (routers are already structured to accept a `Depends(get_current_user)`)
-- Add a complaint list/detail view with `react-router`
-- Semantic-similarity duplicate detection via embeddings (current implementation uses
-  `difflib.SequenceMatcher` — see `docs/architecture.md` and `AI Bonus Features` above for the
-  trade-off reasoning)
-
+---
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
-
-## Acknowledgements
-
-- [LangGraph](https://langchain-ai.github.io/langgraph/) for the agent orchestration model
-- [Groq](https://groq.com) for fast LLM inference
-- [FastAPI](https://fastapi.tiangolo.com) and [Vite](https://vitejs.dev) for the dev experience
+Portfolio/demonstration repository. See repository settings for licensing details.
