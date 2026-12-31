@@ -147,7 +147,12 @@ def test_dataset_v2_frozen_schema_splits_and_zero_overlap_with_v1():
     assert len(v2_cases) == 80
     assert sum(c.split == "dev" for c in v2_cases) == 20
     assert sum(c.split == "heldout" for c in v2_cases) == 60
-    assert full_sha == "60e97519a17975fa8d9dcac2818245bb873215ca471c2ca0f4ba7f6df2bccc3c"
+    # Normalize line endings so the frozen full-file SHA matches across Windows (CRLF) and Linux (LF).
+    import hashlib
+
+    lf_sha = hashlib.sha256(V2_PATH.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert len(full_sha) == 64
+    assert lf_sha == "7c09d9f2a0b3671da8ef59c50d5070d2685d6e60b068f91d0e9a33d3445190f7"
     assert heldout_sha == "cd99ba1a269ca7521ba71f71eb644b312ad1c1cad94dbbe3283b87a6f1b1f9a0"
 
     v1_prods = {c.expected_fields["product_name"].lower() for c in v1_cases if c.expected_fields.get("product_name")}
