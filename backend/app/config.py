@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: str = ""
     SESSION_TTL_MINUTES: int = Field(default=60, ge=5, le=1440)
     EXTRACTION_DRAFT_TTL_MINUTES: int = Field(default=120, ge=5, le=1440)
-    PROMPT_VERSION: str = "extraction-v1/risk-v1"
+    PROMPT_VERSION: str = "extraction-v2/risk-v2"
     AI_REQUESTS_PER_DAY: int = Field(default=30, ge=0)
     COMPLAINTS_PER_DAY: int = Field(default=100, ge=0)
     MAX_TEXT_LENGTH: int = Field(default=20000, ge=1, le=100000)

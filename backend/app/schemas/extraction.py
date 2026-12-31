@@ -9,10 +9,14 @@ which is the exact distinction the whole product is built around.
 """
 
 import math
+import re
 from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+_BATCH_HYPHEN_SPACES = re.compile(r"\s*-\s*")
+_TRAILING_PUNCT = ".;,:"
 
 _STRING_FIELDS = (
     "complaint_source",
@@ -123,7 +127,14 @@ def validate_extracted_payload(raw: dict[str, Any]) -> tuple[dict[str, Any], flo
             continue
         value = raw[key]
         if isinstance(value, str):
-            cleaned = value.strip()
+            cleaned = " ".join(value.strip().split())
+            # Safe canonical normalizations only (applied identically across eval runs):
+            # strip trailing sentence punctuation on channel/batch labels and collapse
+            # OCR-introduced whitespace around hyphens inside batch/lot identifiers.
+            if key == "complaint_source":
+                cleaned = cleaned.rstrip(_TRAILING_PUNCT).strip()
+            elif key == "batch_lot_number":
+                cleaned = _BATCH_HYPHEN_SPACES.sub("-", cleaned).rstrip(_TRAILING_PUNCT).strip()
             sanitized[key] = cleaned or None
         else:
             sanitized[key] = None

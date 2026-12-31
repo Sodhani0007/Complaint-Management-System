@@ -227,6 +227,14 @@ def compute_metrics(cases: list[EvalCase], results: list[CaseResult]) -> dict[st
         else:
             rev_tn += 1
 
+    rev_precision = _safe_div(rev_tp, rev_tp + rev_fp)
+    rev_recall = _safe_div(rev_tp, rev_tp + rev_fn)
+    rev_f1 = (
+        round(2 * rev_precision * rev_recall / (rev_precision + rev_recall), 4)
+        if rev_precision is not None and rev_recall is not None and (rev_precision + rev_recall) > 0
+        else (0.0 if (rev_tp + rev_fp + rev_fn) > 0 else None)
+    )
+
     total_calls = sum(r.provider_calls for r in results)
     total_invalid = sum(r.invalid_output_attempts for r in results)
     total_retries = sum(r.retry_attempts for r in results)
@@ -292,8 +300,9 @@ def compute_metrics(cases: list[EvalCase], results: list[CaseResult]) -> dict[st
             "fp": rev_fp,
             "fn": rev_fn,
             "tn": rev_tn,
-            "precision": _safe_div(rev_tp, rev_tp + rev_fp),
-            "recall": _safe_div(rev_tp, rev_tp + rev_fn),
+            "precision": rev_precision,
+            "recall": rev_recall,
+            "f1": rev_f1,
         },
         "reliability": {
             "total_provider_calls": total_calls,
